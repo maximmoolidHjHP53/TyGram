@@ -209,7 +209,7 @@ fun FullThreadConversationScreen(
         },
         bottomBar = {
             // Sticky Rounded Quick-Reply Bar at Bottom of Thread
-            Surface(color = Color(0xFF000000)) {
+            Surface(color = Color(0xFF000000), modifier = Modifier.navigationBarsPadding()) {
                 Column {
                     HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
                     Row(

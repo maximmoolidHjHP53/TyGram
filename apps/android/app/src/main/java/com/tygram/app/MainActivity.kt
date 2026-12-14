@@ -78,129 +78,106 @@ fun TyGramMainApp() {
         popRoute()
     }
 
+    val topDetailRoute = routeStack.lastOrNull { it !is AppRoute.MainTabs }
+    var lastRenderedDetail by remember { mutableStateOf<AppRoute?>(null) }
+    if (topDetailRoute != null) lastRenderedDetail = topDetailRoute
+
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
-        AnimatedContent(
-            targetState = currentRoute,
-            transitionSpec = {
-                val duration = 260
-                if (isNavigatingBack) {
-                    (slideInHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { -it } +
-                        fadeIn(animationSpec = tween(duration)))
-                        .togetherWith(
-                            slideOutHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { it } +
-                                fadeOut(animationSpec = tween(duration))
-                        )
-                } else {
-                    (slideInHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { it } +
-                        fadeIn(animationSpec = tween(duration)))
-                        .togetherWith(
-                            slideOutHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { -it } +
-                                fadeOut(animationSpec = tween(duration))
-                        )
-                }.using(SizeTransform(clip = false))
-            },
-            label = "TyGramScreenSlide"
-        ) { route ->
-            when (route) {
-                is AppRoute.MainTabs -> {
-                    MainTabsScaffold(
-                        repo = repo,
-                        currentUser = currentUser,
-                        userSettings = userSettings,
-                        selectedTab = selectedTab,
-                        onSelectTab = { selectedTab = it },
-                        onOpenSettings = { pushRoute(AppRoute.Settings) },
-                        onOpenEditProfile = { showEditProfile = true },
-                        onOpenNewThread = { showNewThreadSheet = true },
-                        onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
-                        onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
-                        onReplyClick = { commentSheetTarget = it }
-                    )
-                }
+        // Keep MainTabs permanently mounted so switching back has ZERO recomposition delay
+        MainTabsScaffold(
+            repo = repo,
+            currentUser = currentUser,
+            userSettings = userSettings,
+            selectedTab = selectedTab,
+            onSelectTab = { selectedTab = it },
+            onOpenSettings = { pushRoute(AppRoute.Settings) },
+            onOpenEditProfile = { showEditProfile = true },
+            onOpenNewThread = { showNewThreadSheet = true },
+            onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
+            onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+            onReplyClick = { commentSheetTarget = it }
+        )
 
-                is AppRoute.ThreadDetail -> {
-                    val thread = repo.threads.find { it.id == route.threadId }
-                    if (thread != null) {
-                        FullThreadConversationScreen(
-                            rootPost = thread,
-                            allThreads = repo.threads,
-                            currentUser = currentUser,
-                            hideLikeCounts = userSettings.hideLikeCounts,
-                            onBack = { popRoute() },
-                            onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
-                            onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
-                            onReplyClick = { commentSheetTarget = it },
-                            onToggleLike = { repo.toggleLike(it) },
-                            onToggleRepost = { repo.toggleRepost(it) }
-                        )
-                    } else {
-                        LaunchedEffect(Unit) { popRoute() }
+        // GPU-accelerated Left/Right Slide Overlay for Detail Screens
+        AnimatedVisibility(
+            visible = topDetailRoute != null,
+            enter = slideInHorizontally(animationSpec = tween(210, easing = FastOutSlowInEasing)) { it },
+            exit = slideOutHorizontally(animationSpec = tween(210, easing = FastOutSlowInEasing)) { it }
+        ) {
+            val route = topDetailRoute ?: lastRenderedDetail
+            Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
+                when (route) {
+                    is AppRoute.ThreadDetail -> {
+                        val thread = repo.threads.find { it.id == route.threadId }
+                        if (thread != null) {
+                            FullThreadConversationScreen(
+                                rootPost = thread,
+                                allThreads = repo.threads,
+                                currentUser = currentUser,
+                                hideLikeCounts = userSettings.hideLikeCounts,
+                                onBack = { popRoute() },
+                                onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
+                                onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                                onReplyClick = { commentSheetTarget = it },
+                                onToggleLike = { repo.toggleLike(it) },
+                                onToggleRepost = { repo.toggleRepost(it) }
+                            )
+                        }
                     }
-                }
-
-                is AppRoute.UserProfile -> {
-                    val targetProfile = repo.getProfileById(route.userId)
-                    if (targetProfile != null) {
-                        OtherUserProfileScreen(
-                            profile = targetProfile,
-                            isCurrentUser = targetProfile.id == currentUser.id,
-                            isFollowing = targetProfile.id in repo.followingUserIds,
-                            userThreads = repo.getThreadsByAuthor(targetProfile.id),
-                            hideLikeCounts = userSettings.hideLikeCounts,
-                            onToggleFollow = { repo.toggleFollow(targetProfile.id) },
-                            onBlockUser = {
-                                repo.blockUser(targetProfile.id)
-                                popRoute()
+                    is AppRoute.UserProfile -> {
+                        val targetProfile = repo.getProfileById(route.userId)
+                        if (targetProfile != null) {
+                            OtherUserProfileScreen(
+                                profile = targetProfile,
+                                isCurrentUser = targetProfile.id == currentUser.id,
+                                isFollowing = targetProfile.id in repo.followingUserIds,
+                                userThreads = repo.getThreadsByAuthor(targetProfile.id),
+                                hideLikeCounts = userSettings.hideLikeCounts,
+                                onToggleFollow = { repo.toggleFollow(targetProfile.id) },
+                                onBlockUser = { repo.blockUser(targetProfile.id); popRoute() },
+                                onEditProfile = { showEditProfile = true },
+                                onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
+                                onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                                onReplyClick = { commentSheetTarget = it },
+                                onToggleLike = { repo.toggleLike(it) },
+                                onToggleRepost = { repo.toggleRepost(it) },
+                                onBack = { popRoute() }
+                            )
+                        }
+                    }
+                    is AppRoute.Settings -> {
+                        FullSettingsScreen(
+                            profile = currentUser,
+                            isPrivateAccount = currentUser.isPrivate,
+                            onTogglePrivate = { repo.updatePrivacy(it) },
+                            settings = userSettings,
+                            onUpdateSettings = { repo.updateSettings(it) },
+                            blockedCount = repo.blockedUserIds.size,
+                            mutedCount = repo.mutedUserIds.size,
+                            onOpenEditProfile = { showEditProfile = true },
+                            onOpenActivity = { pushRoute(AppRoute.Activity) },
+                            onOpenSecurity = { pushRoute(AppRoute.Security) },
+                            onLogout = {
+                                isNavigatingBack = true
+                                routeStack.clear()
+                                routeStack.add(AppRoute.MainTabs)
+                                selectedTab = 0
                             },
-                            onEditProfile = { showEditProfile = true },
-                            onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
-                            onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
-                            onReplyClick = { commentSheetTarget = it },
-                            onToggleLike = { repo.toggleLike(it) },
-                            onToggleRepost = { repo.toggleRepost(it) },
                             onBack = { popRoute() }
                         )
-                    } else {
-                        LaunchedEffect(Unit) { popRoute() }
                     }
-                }
-
-                is AppRoute.Settings -> {
-                    FullSettingsScreen(
-                        profile = currentUser,
-                        isPrivateAccount = currentUser.isPrivate,
-                        onTogglePrivate = { repo.updatePrivacy(it) },
-                        settings = userSettings,
-                        onUpdateSettings = { repo.updateSettings(it) },
-                        blockedCount = repo.blockedUserIds.size,
-                        mutedCount = repo.mutedUserIds.size,
-                        onOpenEditProfile = { showEditProfile = true },
-                        onOpenActivity = { pushRoute(AppRoute.Activity) },
-                        onOpenSecurity = { pushRoute(AppRoute.Security) },
-                        onLogout = {
-                            isNavigatingBack = true
-                            routeStack.clear()
-                            routeStack.add(AppRoute.MainTabs)
-                            selectedTab = 0
-                        },
-                        onBack = { popRoute() }
-                    )
-                }
-
-                is AppRoute.Activity -> {
-                    YourActivityScreen(
-                        liked = repo.threads.filter { it.isLikedByMe },
-                        reposted = repo.threads.filter { it.isRepostedByMe },
-                        replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
-                        onBack = { popRoute() }
-                    )
-                }
-
-                is AppRoute.Security -> {
-                    SecurityInfoScreen(
-                        profile = currentUser,
-                        onBack = { popRoute() }
-                    )
+                    is AppRoute.Activity -> {
+                        YourActivityScreen(
+                            liked = repo.threads.filter { it.isLikedByMe },
+                            reposted = repo.threads.filter { it.isRepostedByMe },
+                            replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
+                            onBack = { popRoute() }
+                        )
+                    }
+                    is AppRoute.Security -> {
+                        SecurityInfoScreen(profile = currentUser, onBack = { popRoute() })
+                    }
+                    else -> {}
                 }
             }
         }

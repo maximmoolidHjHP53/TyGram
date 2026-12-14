@@ -91,13 +91,13 @@ jobs:
 
       - name: Build TyGram Debug APK
         working-directory: apps/android
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Upload TyGram APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: TyGram-debug-apk
-          path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          name: TyGram-release-apk
+          path: apps/android/app/build/outputs/apk/release/app-release.apk
           retention-days: 30
 
       - name: Publish Direct APK to GitHub Releases
@@ -105,5 +105,5 @@ jobs:
         with:
           tag_name: v1.0.0-latest
           name: TyGram v1.0.0 (Latest Build)
-          files: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          files: apps/android/app/build/outputs/apk/release/app-release.apk
           prerelease: true
