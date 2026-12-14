@@ -6,7 +6,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -199,8 +201,8 @@ fun TyGramMainApp() {
             EditProfileBottomSheet(
                 profile = currentUser,
                 onDismiss = { showEditProfile = false },
-                onSave = { n, u, b, w ->
-                    repo.updateProfile(n, u, b, w)
+                onSave = { n, u, b, w, a ->
+                    repo.updateProfile(n, u, b, w, a)
                     showEditProfile = false
                 }
             )
@@ -401,7 +403,7 @@ fun CommentBottomSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB))
+                CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB), avatarUrl = currentUser.avatarUrl)
 
                 Column(
                     modifier = Modifier
@@ -532,7 +534,7 @@ fun NewThreadBottomSheet(
             }
             Spacer(modifier = Modifier.height(14.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB))
+                CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB), avatarUrl = currentUser.avatarUrl)
                 OutlinedTextField(
                     value = draftText,
                     onValueChange = { if (it.length <= 500) draftText = it },
@@ -557,7 +559,8 @@ fun NewThreadBottomSheet(
 }
 
 @Composable
-fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, onClick: (() -> Unit)? = null) {
+fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, avatarUrl: String = "", onClick: (() -> Unit)? = null) {
+    val bmp = loadSampledBitmap(avatarUrl, reqSizePx = sizeDp * 3)
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
@@ -566,12 +569,21 @@ fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, onClick: (() -> U
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = initial,
-            color = Color.White,
-            style = MaterialTheme.typography.titleMedium,
-            fontSize = (sizeDp * 0.42).sp
-        )
+        if (bmp != null) {
+            Image(
+                bitmap = bmp,
+                contentDescription = "Avatar",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Text(
+                text = initial,
+                color = Color.White,
+                style = MaterialTheme.typography.titleMedium,
+                fontSize = (sizeDp * 0.42).sp
+            )
+        }
     }
 }
 
@@ -754,7 +766,7 @@ fun ProfileScreen(
                         }
                         Text("@${profile.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
                     }
-                    CircleAvatar(initial = profile.displayName.take(1), sizeDp = 64, bgColor = Color(0xFF1D9BF0))
+                    CircleAvatar(initial = profile.displayName.take(1), sizeDp = 64, bgColor = Color(0xFF1D9BF0), avatarUrl = profile.avatarUrl)
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(profile.bio, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
@@ -810,7 +822,7 @@ fun ThreadRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircleAvatar(initial = post.author.displayName.take(1), sizeDp = 40, bgColor = Color(0xFF1D9BF0), onClick = onUserClick)
+            CircleAvatar(initial = post.author.displayName.take(1), sizeDp = 40, bgColor = Color(0xFF1D9BF0), avatarUrl = post.author.avatarUrl, onClick = onUserClick)
             Spacer(modifier = Modifier.height(8.dp))
             Box(modifier = Modifier.width(2.dp).height(38.dp).background(Color(0xFF2F3336)))
         }

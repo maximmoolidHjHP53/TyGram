@@ -1,6 +1,8 @@
 package com.tygram.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,18 +27,29 @@ import com.tygram.app.data.*
 fun EditProfileBottomSheet(
     profile: ProfileRow,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var name by remember { mutableStateOf(profile.displayName) }
     var username by remember { mutableStateOf(profile.username) }
     var bio by remember { mutableStateOf(profile.bio) }
     var website by remember { mutableStateOf(profile.websiteUrl) }
+    var avatarUri by remember { mutableStateOf(profile.avatarUrl) }
+    var showPhotoPicker by remember { mutableStateOf(false) }
+
+    val roundedFieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = Color.White,
+        unfocusedTextColor = Color.White,
+        focusedContainerColor = Color(0xFF1C1E22),
+        unfocusedContainerColor = Color(0xFF1C1E22),
+        focusedBorderColor = Color(0xFF4B5563),
+        unfocusedBorderColor = Color(0xFF2B2F36)
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
         containerColor = Color(0xFF121316)
     ) {
         Column(modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -44,46 +57,95 @@ fun EditProfileBottomSheet(
                 Text("Cancel", color = Color(0xFF71767B), modifier = Modifier.clickable { onDismiss() })
                 Text("Edit profile", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Button(
-                    onClick = { onSave(name, username, bio, website) },
+                    onClick = { onSave(name, username, bio, website, avatarUri) },
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                    shape = RoundedCornerShape(20.dp)
+                    shape = RoundedCornerShape(22.dp)
                 ) { Text("Done", color = Color.Black, fontWeight = FontWeight.Bold) }
             }
-            Spacer(Modifier.height(14.dp))
+
+            Spacer(Modifier.height(16.dp))
+
+            // Rounded Display Name + Clickable Circle Avatar with Camera Badge
             Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Display name", color = Color(0xFF71767B), fontSize = 12.sp)
                     OutlinedTextField(
-                        value = name, onValueChange = { name = it }, singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                        value = name,
+                        onValueChange = { name = it },
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
+                        colors = roundedFieldColors,
                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                     )
                 }
                 Spacer(Modifier.width(14.dp))
-                CircleAvatar(initial = name.take(1).ifBlank { "F" }, sizeDp = 56, bgColor = Color(0xFF1D9BF0))
+                Box(
+                    modifier = Modifier.clickable { showPhotoPicker = true },
+                    contentAlignment = Alignment.BottomEnd
+                ) {
+                    CircleAvatar(
+                        initial = name.take(1).ifBlank { "F" },
+                        sizeDp = 62,
+                        bgColor = Color(0xFF1D9BF0),
+                        avatarUrl = avatarUri
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF2563EB))
+                            .border(1.5.dp, Color(0xFF121316), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_camera),
+                            contentDescription = "Change photo",
+                            tint = Color.White,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(10.dp))
+
+            Spacer(Modifier.height(12.dp))
             Text("Username", color = Color(0xFF71767B), fontSize = 12.sp)
             OutlinedTextField(
-                value = username, onValueChange = { username = it }, singleLine = true,
+                value = username,
+                onValueChange = { username = it },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 prefix = { Text("@", color = Color(0xFF71767B)) },
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                colors = roundedFieldColors,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
             )
-            Spacer(Modifier.height(10.dp))
+
+            Spacer(Modifier.height(12.dp))
             Text("Bio (${160 - bio.length})", color = Color(0xFF71767B), fontSize = 12.sp)
             OutlinedTextField(
-                value = bio, onValueChange = { if (it.length <= 160) bio = it },
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
-                modifier = Modifier.fillMaxWidth().height(84.dp).padding(top = 4.dp)
+                value = bio,
+                onValueChange = { if (it.length <= 160) bio = it },
+                shape = RoundedCornerShape(18.dp),
+                colors = roundedFieldColors,
+                modifier = Modifier.fillMaxWidth().height(88.dp).padding(top = 4.dp)
             )
-            Spacer(Modifier.height(10.dp))
+
+            Spacer(Modifier.height(12.dp))
             Text("Link", color = Color(0xFF71767B), fontSize = 12.sp)
             OutlinedTextField(
-                value = website, onValueChange = { website = it }, singleLine = true,
+                value = website,
+                onValueChange = { website = it },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
                 placeholder = { Text("https://tygram.app", color = Color(0xFF71767B)) },
-                colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White),
+                colors = roundedFieldColors,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 20.dp)
+            )
+        }
+
+        if (showPhotoPicker) {
+            CustomPhotoPickerSheet(
+                onDismiss = { showPhotoPicker = false },
+                onPhotoSelected = { selectedUri -> avatarUri = selectedUri }
             )
         }
     }

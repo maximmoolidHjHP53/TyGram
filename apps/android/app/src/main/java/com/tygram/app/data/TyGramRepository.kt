@@ -179,13 +179,14 @@ class TyGramRepository {
         }
     }
 
-    fun updateProfile(displayName: String, username: String, bio: String, websiteUrl: String) {
+    fun updateProfile(displayName: String, username: String, bio: String, websiteUrl: String, avatarUrl: String = currentUser.value.avatarUrl) {
         val cleanUser = username.trim().lowercase().replace(Regex("[^a-z0-9_.]"), "")
         val updated = currentUser.value.copy(
             displayName = displayName.trim().ifBlank { currentUser.value.displayName },
             username = if (cleanUser.length >= 3) cleanUser else currentUser.value.username,
             bio = bio.trim().take(160),
-            websiteUrl = websiteUrl.trim()
+            websiteUrl = websiteUrl.trim(),
+            avatarUrl = avatarUrl
         )
         currentUser.value = updated
         for (i in threads.indices) {
