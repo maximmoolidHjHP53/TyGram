@@ -194,4 +194,25 @@ class TyGramRepository {
             }
         }
     }
+
+    fun getProfileById(userId: String): ProfileRow? {
+        if (userId == currentUser.value.id) return currentUser.value
+        return threads.firstOrNull { it.authorId == userId }?.author
+            ?: notifications.firstOrNull { it.actor.id == userId }?.actor
+    }
+
+    fun getThreadsByAuthor(userId: String): List<ThreadRowModel> {
+        return threads.filter { it.authorId == userId && it.authorId !in blockedUserIds }
+    }
+
+    fun toggleFollow(targetUserId: String) {
+        if (targetUserId == currentUser.value.id) return
+        if (targetUserId in followingUserIds) {
+            followingUserIds.remove(targetUserId)
+            currentUser.value = currentUser.value.copy(followingCount = (currentUser.value.followingCount - 1).coerceAtLeast(0))
+        } else {
+            followingUserIds.add(targetUserId)
+            currentUser.value = currentUser.value.copy(followingCount = currentUser.value.followingCount + 1)
+        }
+    }
 }

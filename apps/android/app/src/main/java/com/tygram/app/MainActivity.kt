@@ -2,7 +2,9 @@ package com.tygram.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,69 +48,215 @@ fun TyGramMainApp() {
     val currentUser by repo.currentUser
     val userSettings by repo.settings
 
+    // Navigation Back-Stack + Direction Flag for Smooth Left/Right Slide
+    val routeStack = remember { mutableStateListOf<AppRoute>(AppRoute.MainTabs) }
+    var isNavigatingBack by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
-    var showSettings by remember { mutableStateOf(false) }
-    var showEditProfile by remember { mutableStateOf(false) }
-    var showActivity by remember { mutableStateOf(false) }
-    var showSecurity by remember { mutableStateOf(false) }
-    var activeThreadId by remember { mutableStateOf<String?>(null) }
 
-    // New Thread Composer vs Comment Sheet state
+    var showEditProfile by remember { mutableStateOf(false) }
     var showNewThreadSheet by remember { mutableStateOf(false) }
     var commentSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
 
-    if (showActivity) {
-        YourActivityScreen(
-            liked = repo.threads.filter { it.isLikedByMe },
-            reposted = repo.threads.filter { it.isRepostedByMe },
-            replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
-            onBack = { showActivity = false }
-        )
-        return
+    val currentRoute = routeStack.last()
+
+    fun pushRoute(route: AppRoute) {
+        if (currentRoute != route) {
+            isNavigatingBack = false
+            routeStack.add(route)
+        }
     }
-    if (showSecurity) {
-        SecurityInfoScreen(profile = currentUser, onBack = { showSecurity = false })
-        return
+
+    fun popRoute() {
+        if (routeStack.size > 1) {
+            isNavigatingBack = true
+            routeStack.removeAt(routeStack.lastIndex)
+        }
     }
-    if (showSettings) {
-        FullSettingsScreen(
-            profile = currentUser,
-            isPrivateAccount = currentUser.isPrivate,
-            onTogglePrivate = { repo.updatePrivacy(it) },
-            settings = userSettings,
-            onUpdateSettings = { repo.updateSettings(it) },
-            blockedCount = repo.blockedUserIds.size,
-            mutedCount = repo.mutedUserIds.size,
-            onOpenEditProfile = { showEditProfile = true },
-            onOpenActivity = { showActivity = true },
-            onOpenSecurity = { showSecurity = true },
-            onLogout = { showSettings = false; selectedTab = 0 },
-            onBack = { showSettings = false }
-        )
+
+    // Intercept Android hardware/gesture Back button so it pops the exact previous screen
+    BackHandler(enabled = routeStack.size > 1) {
+        popRoute()
+    }
+
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
+        AnimatedContent(
+            targetState = currentRoute,
+            transitionSpec = {
+                val duration = 260
+                if (isNavigatingBack) {
+                    (slideInHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { -it } +
+                        fadeIn(animationSpec = tween(duration)))
+                        .togetherWith(
+                            slideOutHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { it } +
+                                fadeOut(animationSpec = tween(duration))
+                        )
+                } else {
+                    (slideInHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { it } +
+                        fadeIn(animationSpec = tween(duration)))
+                        .togetherWith(
+                            slideOutHorizontally(animationSpec = tween(duration, easing = FastOutSlowInEasing)) { -it } +
+                                fadeOut(animationSpec = tween(duration))
+                        )
+                }.using(SizeTransform(clip = false))
+            },
+            label = "TyGramScreenSlide"
+        ) { route ->
+            when (route) {
+                is AppRoute.MainTabs -> {
+                    MainTabsScaffold(
+                        repo = repo,
+                        currentUser = currentUser,
+                        userSettings = userSettings,
+                        selectedTab = selectedTab,
+                        onSelectTab = { selectedTab = it },
+                        onOpenSettings = { pushRoute(AppRoute.Settings) },
+                        onOpenEditProfile = { showEditProfile = true },
+                        onOpenNewThread = { showNewThreadSheet = true },
+                        onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
+                        onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                        onReplyClick = { commentSheetTarget = it }
+                    )
+                }
+
+                is AppRoute.ThreadDetail -> {
+                    val thread = repo.threads.find { it.id == route.threadId }
+                    if (thread != null) {
+                        FullThreadConversationScreen(
+                            rootPost = thread,
+                            allThreads = repo.threads,
+                            currentUser = currentUser,
+                            hideLikeCounts = userSettings.hideLikeCounts,
+                            onBack = { popRoute() },
+                            onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
+                            onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                            onReplyClick = { commentSheetTarget = it },
+                            onToggleLike = { repo.toggleLike(it) },
+                            onToggleRepost = { repo.toggleRepost(it) }
+                        )
+                    } else {
+                        LaunchedEffect(Unit) { popRoute() }
+                    }
+                }
+
+                is AppRoute.UserProfile -> {
+                    val targetProfile = repo.getProfileById(route.userId)
+                    if (targetProfile != null) {
+                        OtherUserProfileScreen(
+                            profile = targetProfile,
+                            isCurrentUser = targetProfile.id == currentUser.id,
+                            isFollowing = targetProfile.id in repo.followingUserIds,
+                            userThreads = repo.getThreadsByAuthor(targetProfile.id),
+                            hideLikeCounts = userSettings.hideLikeCounts,
+                            onToggleFollow = { repo.toggleFollow(targetProfile.id) },
+                            onBlockUser = {
+                                repo.blockUser(targetProfile.id)
+                                popRoute()
+                            },
+                            onEditProfile = { showEditProfile = true },
+                            onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
+                            onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                            onReplyClick = { commentSheetTarget = it },
+                            onToggleLike = { repo.toggleLike(it) },
+                            onToggleRepost = { repo.toggleRepost(it) },
+                            onBack = { popRoute() }
+                        )
+                    } else {
+                        LaunchedEffect(Unit) { popRoute() }
+                    }
+                }
+
+                is AppRoute.Settings -> {
+                    FullSettingsScreen(
+                        profile = currentUser,
+                        isPrivateAccount = currentUser.isPrivate,
+                        onTogglePrivate = { repo.updatePrivacy(it) },
+                        settings = userSettings,
+                        onUpdateSettings = { repo.updateSettings(it) },
+                        blockedCount = repo.blockedUserIds.size,
+                        mutedCount = repo.mutedUserIds.size,
+                        onOpenEditProfile = { showEditProfile = true },
+                        onOpenActivity = { pushRoute(AppRoute.Activity) },
+                        onOpenSecurity = { pushRoute(AppRoute.Security) },
+                        onLogout = {
+                            isNavigatingBack = true
+                            routeStack.clear()
+                            routeStack.add(AppRoute.MainTabs)
+                            selectedTab = 0
+                        },
+                        onBack = { popRoute() }
+                    )
+                }
+
+                is AppRoute.Activity -> {
+                    YourActivityScreen(
+                        liked = repo.threads.filter { it.isLikedByMe },
+                        reposted = repo.threads.filter { it.isRepostedByMe },
+                        replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
+                        onBack = { popRoute() }
+                    )
+                }
+
+                is AppRoute.Security -> {
+                    SecurityInfoScreen(
+                        profile = currentUser,
+                        onBack = { popRoute() }
+                    )
+                }
+            }
+        }
+
+        // Global Bottom Sheets (Work seamlessly on top of any screen in the stack)
+        if (commentSheetTarget != null) {
+            CommentBottomSheet(
+                targetPost = commentSheetTarget!!,
+                currentUser = currentUser,
+                existingReplies = repo.getRepliesForThread(commentSheetTarget!!.id),
+                onDismiss = { commentSheetTarget = null },
+                onSubmitComment = { commentText ->
+                    repo.publishThread(content = commentText, parentId = commentSheetTarget!!.id)
+                }
+            )
+        }
+
         if (showEditProfile) {
             EditProfileBottomSheet(
                 profile = currentUser,
                 onDismiss = { showEditProfile = false },
-                onSave = { n, u, b, w -> repo.updateProfile(n, u, b, w); showEditProfile = false }
+                onSave = { n, u, b, w ->
+                    repo.updateProfile(n, u, b, w)
+                    showEditProfile = false
+                }
             )
         }
-        return
-    }
 
-    val activeThread = repo.threads.find { it.id == activeThreadId }
-    if (activeThread != null) {
-        ThreadDetailScreen(
-            rootPost = activeThread,
-            replies = repo.getRepliesForThread(activeThread.id),
-            hideLikeCounts = userSettings.hideLikeCounts,
-            onBack = { activeThreadId = null },
-            onReplyClick = { commentSheetTarget = activeThread },
-            onToggleLike = { repo.toggleLike(it) },
-            onToggleRepost = { repo.toggleRepost(it) }
-        )
-        return
+        if (showNewThreadSheet) {
+            NewThreadBottomSheet(
+                currentUser = currentUser,
+                onDismiss = { showNewThreadSheet = false },
+                onPublish = { text ->
+                    repo.publishThread(content = text, parentId = null)
+                    showNewThreadSheet = false
+                }
+            )
+        }
     }
+}
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainTabsScaffold(
+    repo: TyGramRepository,
+    currentUser: ProfileRow,
+    userSettings: UserSettingsRow,
+    selectedTab: Int,
+    onSelectTab: (Int) -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenEditProfile: () -> Unit,
+    onOpenNewThread: () -> Unit,
+    onOpenThread: (ThreadRowModel) -> Unit,
+    onOpenUser: (String) -> Unit,
+    onReplyClick: (ThreadRowModel) -> Unit
+) {
     Scaffold(
         containerColor = Color(0xFF000000),
         topBar = {
@@ -131,7 +279,7 @@ fun TyGramMainApp() {
                 },
                 actions = {
                     if (selectedTab == 4) {
-                        IconButton(onClick = { showSettings = true }) {
+                        IconButton(onClick = onOpenSettings) {
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_settings),
                                 contentDescription = "Settings",
@@ -155,11 +303,7 @@ fun TyGramMainApp() {
                     NavigationBarItem(
                         selected = selectedTab == index,
                         onClick = {
-                            if (index == 2) {
-                                showNewThreadSheet = true
-                            } else {
-                                selectedTab = index
-                            }
+                            if (index == 2) onOpenNewThread() else onSelectTab(index)
                         },
                         icon = {
                             Icon(
@@ -180,63 +324,40 @@ fun TyGramMainApp() {
                 0 -> FeedScreen(
                     threads = repo.getVisibleRootThreads(),
                     hideLikeCounts = userSettings.hideLikeCounts,
-                    onOpenThread = { activeThreadId = it.id },
-                    onReplyClick = { commentSheetTarget = it },
+                    onOpenThread = onOpenThread,
+                    onOpenUser = onOpenUser,
+                    onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) }
                 )
                 1 -> SearchScreen(
                     threads = repo.getVisibleRootThreads(),
                     hideLikeCounts = userSettings.hideLikeCounts,
-                    onOpenThread = { activeThreadId = it.id },
-                    onReplyClick = { commentSheetTarget = it },
+                    onOpenThread = onOpenThread,
+                    onOpenUser = onOpenUser,
+                    onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) }
                 )
-                3 -> InboxScreen(items = repo.notifications)
+                3 -> InboxScreen(
+                    items = repo.notifications,
+                    onOpenUser = onOpenUser,
+                    onOpenThreadId = { tid ->
+                        repo.threads.find { it.id == tid }?.let { onOpenThread(it) }
+                    }
+                )
                 4 -> ProfileScreen(
-                    onEditProfileClick = { showEditProfile = true },
                     profile = currentUser,
+                    onEditProfileClick = onOpenEditProfile,
                     userThreads = repo.threads.filter { it.authorId == currentUser.id },
                     hideLikeCounts = userSettings.hideLikeCounts,
-                    onOpenThread = { activeThreadId = it.id },
-                    onReplyClick = { commentSheetTarget = it },
+                    onOpenThread = onOpenThread,
+                    onOpenUser = onOpenUser,
+                    onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) }
                 )
             }
-        }
-
-        // Smooth Rounded Comment Sheet with User Circle Avatar & XML GIF/Media Icons
-        if (commentSheetTarget != null) {
-            CommentBottomSheet(
-                targetPost = commentSheetTarget!!,
-                currentUser = currentUser,
-                existingReplies = repo.getRepliesForThread(commentSheetTarget!!.id),
-                onDismiss = { commentSheetTarget = null },
-                onSubmitComment = { commentText ->
-                    repo.publishThread(content = commentText, parentId = commentSheetTarget!!.id)
-                }
-            )
-        }
-
-        // New Root Thread Sheet
-        if (showEditProfile) {
-            EditProfileBottomSheet(
-                profile = currentUser,
-                onDismiss = { showEditProfile = false },
-                onSave = { n, u, b, w -> repo.updateProfile(n, u, b, w); showEditProfile = false }
-            )
-        }
-        if (showNewThreadSheet) {
-            NewThreadBottomSheet(
-                currentUser = currentUser,
-                onDismiss = { showNewThreadSheet = false },
-                onPublish = { text ->
-                    repo.publishThread(content = text, parentId = null)
-                    showNewThreadSheet = false
-                }
-            )
         }
     }
 }
@@ -261,92 +382,49 @@ fun CommentBottomSheet(
         containerColor = Color(0xFF121316),
         tonalElevation = 0.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 16.dp)
-        ) {
-            // Sheet Header
+        Column(modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Cancel",
-                    color = Color(0xFF71767B),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.clickable { onDismiss() }
-                )
-                Text(
-                    text = "Reply",
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = "${existingReplies.size} replies",
-                    color = Color(0xFF71767B),
-                    style = MaterialTheme.typography.labelMedium
-                )
+                Text("Cancel", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.clickable { onDismiss() })
+                Text("Reply", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text("${existingReplies.size} replies", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
             }
 
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF26292E))
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Original Post Context with Thread Connector Line
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     CircleAvatar(initial = targetPost.author.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF1D9BF0))
                     Spacer(modifier = Modifier.height(6.dp))
-                    Box(
-                        modifier = Modifier
-                            .width(2.dp)
-                            .height(34.dp)
-                            .background(Color(0xFF2F3336))
-                    )
+                    Box(modifier = Modifier.width(2.dp).height(34.dp).background(Color(0xFF2F3336)))
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(targetPost.author.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
                         if (targetPost.author.isVerified) {
                             Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_verified),
-                                contentDescription = "Verified",
-                                tint = Color.Unspecified,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Icon(painter = painterResource(id = R.drawable.ic_verified), contentDescription = "Verified", tint = Color.Unspecified, modifier = Modifier.size(16.dp))
                         }
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(targetPost.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
                     }
                     Spacer(modifier = Modifier.height(3.dp))
-                    Text(
-                        text = targetPost.content,
-                        color = Color(0xFFD1D5DB),
-                        style = MaterialTheme.typography.bodyLarge,
-                        maxLines = 3
-                    )
+                    Text(targetPost.content, color = Color(0xFFD1D5DB), style = MaterialTheme.typography.bodyLarge, maxLines = 3)
                 }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Active User Comment Composer Row (Circle Profile Picture + Rounded Pill Composer + GIF/Media XML Icons)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                CircleAvatar(
-                    initial = currentUser.displayName.take(1),
-                    sizeDp = 36,
-                    bgColor = Color(0xFF2563EB)
-                )
+                CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB))
 
                 Column(
                     modifier = Modifier
@@ -356,20 +434,13 @@ fun CommentBottomSheet(
                         .border(1.dp, Color(0xFF2D3138), RoundedCornerShape(22.dp))
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Text(
-                        text = "Replying to @${targetPost.author.username}",
-                        color = Color(0xFF71767B),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
+                    Text("Replying to @${targetPost.author.username}", color = Color(0xFF71767B), fontSize = 12.sp, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.height(4.dp))
 
                     OutlinedTextField(
                         value = commentText,
                         onValueChange = { if (it.length <= 500) commentText = it },
-                        placeholder = {
-                            Text("Add a comment...", color = Color(0xFF71767B), fontSize = 15.sp)
-                        },
+                        placeholder = { Text("Add a comment...", color = Color(0xFF71767B), fontSize = 15.sp) },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
@@ -378,9 +449,7 @@ fun CommentBottomSheet(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 68.dp, max = 140.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp, max = 140.dp)
                     )
 
                     if (selectedAttachmentTag != null) {
@@ -391,16 +460,10 @@ fun CommentBottomSheet(
                                 .background(Color(0xFF262930))
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Text(
-                                text = selectedAttachmentTag!!,
-                                color = Color(0xFF38BDF8),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            Text(selectedAttachmentTag!!, color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
-                    // Bottom Bar inside Rounded Composer: XML GIF & Media Icons + Post Pill Button
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -411,21 +474,17 @@ fun CommentBottomSheet(
                                 painter = painterResource(id = R.drawable.ic_gif),
                                 contentDescription = "Attach GIF",
                                 tint = if (selectedAttachmentTag == "GIF Attached") Color(0xFF38BDF8) else Color(0xFF71767B),
-                                modifier = Modifier
-                                    .size(23.dp)
-                                    .clickable {
-                                        selectedAttachmentTag = if (selectedAttachmentTag == "GIF Attached") null else "GIF Attached"
-                                    }
+                                modifier = Modifier.size(23.dp).clickable {
+                                    selectedAttachmentTag = if (selectedAttachmentTag == "GIF Attached") null else "GIF Attached"
+                                }
                             )
                             Icon(
                                 painter = painterResource(id = R.drawable.ic_media),
                                 contentDescription = "Attach Photo",
                                 tint = if (selectedAttachmentTag == "Media Attached") Color(0xFF38BDF8) else Color(0xFF71767B),
-                                modifier = Modifier
-                                    .size(23.dp)
-                                    .clickable {
-                                        selectedAttachmentTag = if (selectedAttachmentTag == "Media Attached") null else "Media Attached"
-                                    }
+                                modifier = Modifier.size(23.dp).clickable {
+                                    selectedAttachmentTag = if (selectedAttachmentTag == "Media Attached") null else "Media Attached"
+                                }
                             )
                         }
 
@@ -448,23 +507,14 @@ fun CommentBottomSheet(
                             },
                             enabled = canPost,
                             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = Color.White,
-                                disabledContainerColor = Color(0xFF2C2F36)
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, disabledContainerColor = Color(0xFF2C2F36)),
                             shape = RoundedCornerShape(20.dp)
                         ) {
-                            Text(
-                                text = "Post",
-                                color = if (canPost) Color.Black else Color(0xFF71767B),
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
+                            Text("Post", color = if (canPost) Color.Black else Color(0xFF71767B), fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     }
                 }
             }
-
             Spacer(modifier = Modifier.height(20.dp))
         }
     }
@@ -486,12 +536,7 @@ fun NewThreadBottomSheet(
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         containerColor = Color(0xFF121316)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .imePadding()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -502,17 +547,10 @@ fun NewThreadBottomSheet(
                 Button(
                     onClick = { if (draftText.isNotBlank()) onPublish(draftText) },
                     enabled = draftText.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White,
-                        disabledContainerColor = Color(0xFF2C2F36)
-                    ),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, disabledContainerColor = Color(0xFF2C2F36)),
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    Text(
-                        text = "Post",
-                        color = if (draftText.isNotBlank()) Color.Black else Color(0xFF71767B),
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("Post", color = if (draftText.isNotBlank()) Color.Black else Color(0xFF71767B), fontWeight = FontWeight.Bold)
                 }
             }
             Spacer(modifier = Modifier.height(14.dp))
@@ -542,12 +580,13 @@ fun NewThreadBottomSheet(
 }
 
 @Composable
-fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color) {
+fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, onClick: (() -> Unit)? = null) {
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
-            .background(bgColor),
+            .background(bgColor)
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -564,6 +603,7 @@ fun FeedScreen(
     threads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
+    onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit
@@ -589,6 +629,7 @@ fun FeedScreen(
                 post = post,
                 hideLikeCounts = hideLikeCounts,
                 onClick = { onOpenThread(post) },
+                onUserClick = { onOpenUser(post.authorId) },
                 onReply = { onReplyClick(post) },
                 onToggleLike = { onToggleLike(post.id) },
                 onToggleRepost = { onToggleRepost(post.id) }
@@ -603,6 +644,7 @@ fun SearchScreen(
     threads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
+    onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit
@@ -639,6 +681,7 @@ fun SearchScreen(
                     post = post,
                     hideLikeCounts = hideLikeCounts,
                     onClick = { onOpenThread(post) },
+                    onUserClick = { onOpenUser(post.authorId) },
                     onReply = { onReplyClick(post) },
                     onToggleLike = { onToggleLike(post.id) },
                     onToggleRepost = { onToggleRepost(post.id) }
@@ -650,7 +693,11 @@ fun SearchScreen(
 }
 
 @Composable
-fun InboxScreen(items: List<NotificationRow>) {
+fun InboxScreen(
+    items: List<NotificationRow>,
+    onOpenUser: (String) -> Unit,
+    onOpenThreadId: (String) -> Unit
+) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(items, key = { it.id }) { item ->
             val actionLabel = when (item.type) {
@@ -661,14 +708,29 @@ fun InboxScreen(items: List<NotificationRow>) {
                 else -> "interacted with you"
             }
             Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (item.threadId != null) onOpenThreadId(item.threadId) else onOpenUser(item.actor.id)
+                    }
+                    .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CircleAvatar(initial = item.actor.displayName.take(1), sizeDp = 38, bgColor = Color(0xFF2F3336))
+                CircleAvatar(
+                    initial = item.actor.displayName.take(1),
+                    sizeDp = 38,
+                    bgColor = Color(0xFF2F3336),
+                    onClick = { onOpenUser(item.actor.id) }
+                )
                 Column(modifier = Modifier.weight(1f)) {
                     Row {
-                        Text(item.actor.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = item.actor.displayName,
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.clickable { onOpenUser(item.actor.id) }
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(actionLabel, color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
                     }
@@ -688,6 +750,7 @@ fun ProfileScreen(
     userThreads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
+    onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit
@@ -705,21 +768,11 @@ fun ProfileScreen(
                             Text(profile.displayName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
                             if (profile.isVerified) {
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_verified),
-                                    contentDescription = "Verified",
-                                    tint = Color.Unspecified,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(painter = painterResource(id = R.drawable.ic_verified), contentDescription = "Verified", tint = Color.Unspecified, modifier = Modifier.size(18.dp))
                             }
                             if (profile.isPrivate) {
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_lock),
-                                    contentDescription = "Private",
-                                    tint = Color(0xFF71767B),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(painter = painterResource(id = R.drawable.ic_lock), contentDescription = "Private", tint = Color(0xFF71767B), modifier = Modifier.size(16.dp))
                             }
                         }
                         Text("@${profile.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
@@ -752,6 +805,7 @@ fun ProfileScreen(
                 post = post,
                 hideLikeCounts = hideLikeCounts,
                 onClick = { onOpenThread(post) },
+                onUserClick = { onOpenUser(post.authorId) },
                 onReply = { onReplyClick(post) },
                 onToggleLike = { onToggleLike(post.id) },
                 onToggleRepost = { onToggleRepost(post.id) }
@@ -761,64 +815,12 @@ fun ProfileScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ThreadDetailScreen(
-    rootPost: ThreadRowModel,
-    replies: List<ThreadRowModel>,
-    hideLikeCounts: Boolean,
-    onBack: () -> Unit,
-    onReplyClick: () -> Unit,
-    onToggleLike: (String) -> Unit,
-    onToggleRepost: (String) -> Unit
-) {
-    Scaffold(
-        containerColor = Color(0xFF000000),
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = Color(0xFF000000),
-                    titleContentColor = Color.White
-                ),
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(painter = painterResource(id = R.drawable.ic_back), contentDescription = "Back", tint = Color.White)
-                    }
-                },
-                title = { Text("Thread", style = MaterialTheme.typography.titleLarge) }
-            )
-        }
-    ) { padding ->
-        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
-            item(key = "root_${rootPost.id}") {
-                ThreadRow(
-                    post = rootPost,
-                    hideLikeCounts = hideLikeCounts,
-                    onReply = onReplyClick,
-                    onToggleLike = { onToggleLike(rootPost.id) },
-                    onToggleRepost = { onToggleRepost(rootPost.id) }
-                )
-                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
-            }
-            items(replies, key = { it.id }) { reply ->
-                ThreadRow(
-                    post = reply,
-                    hideLikeCounts = hideLikeCounts,
-                    onReply = onReplyClick,
-                    onToggleLike = { onToggleLike(reply.id) },
-                    onToggleRepost = { onToggleRepost(reply.id) }
-                )
-                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
-            }
-        }
-    }
-}
-
 @Composable
 fun ThreadRow(
     post: ThreadRowModel,
     hideLikeCounts: Boolean,
     onClick: () -> Unit = {},
+    onUserClick: () -> Unit = {},
     onReply: () -> Unit = {},
     onToggleLike: () -> Unit = {},
     onToggleRepost: () -> Unit = {}
@@ -826,33 +828,35 @@ fun ThreadRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null
-            ) { onClick() }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            CircleAvatar(initial = post.author.displayName.take(1), sizeDp = 40, bgColor = Color(0xFF1D9BF0))
+            CircleAvatar(initial = post.author.displayName.take(1), sizeDp = 40, bgColor = Color(0xFF1D9BF0), onClick = onUserClick)
             Spacer(modifier = Modifier.height(8.dp))
             Box(modifier = Modifier.width(2.dp).height(38.dp).background(Color(0xFF2F3336)))
         }
 
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(post.author.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = post.author.displayName,
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.clickable { onUserClick() }
+                )
                 if (post.author.isVerified) {
                     Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        painter = painterResource(id = R.drawable.ic_verified),
-                        contentDescription = "Verified",
-                        tint = Color.Unspecified,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Icon(painter = painterResource(id = R.drawable.ic_verified), contentDescription = "Verified", tint = Color.Unspecified, modifier = Modifier.size(16.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("@${post.author.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "@${post.author.username}",
+                    color = Color(0xFF71767B),
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.clickable { onUserClick() }
+                )
                 Spacer(modifier = Modifier.weight(1f))
                 Text(post.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
             }
@@ -861,41 +865,17 @@ fun ThreadRow(
             Text(post.content, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
             Spacer(modifier = Modifier.height(14.dp))
 
-            // Larger Action Icons (21.dp) & Larger Counts (14.sp) + Animated Pop & Floating Hearts
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(26.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ActionStat(
-                    iconRes = R.drawable.ic_reply,
-                    countText = post.repliesCount.toString(),
-                    label = "Reply",
-                    tint = Color(0xFF8B9096),
-                    onClick = onReply
-                )
-                ActionStat(
-                    iconRes = R.drawable.ic_repost,
-                    countText = post.repostsCount.toString(),
-                    label = "Repost",
-                    tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF8B9096),
-                    onClick = onToggleRepost
-                )
-                AnimatedHeartButton(
-                    isLiked = post.isLikedByMe,
-                    countText = if (hideLikeCounts) "" else post.likesCount.toString(),
-                    onToggleLike = onToggleLike
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                ActionStat(iconRes = R.drawable.ic_reply, countText = post.repliesCount.toString(), label = "Reply", tint = Color(0xFF8B9096), onClick = onReply)
+                ActionStat(iconRes = R.drawable.ic_repost, countText = post.repostsCount.toString(), label = "Repost", tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF8B9096), onClick = onToggleRepost)
+                AnimatedHeartButton(isLiked = post.isLikedByMe, countText = if (hideLikeCounts) "" else post.likesCount.toString(), onToggleLike = onToggleLike)
             }
         }
     }
 }
 
 @Composable
-fun AnimatedHeartButton(
-    isLiked: Boolean,
-    countText: String,
-    onToggleLike: () -> Unit
-) {
+fun AnimatedHeartButton(isLiked: Boolean, countText: String, onToggleLike: () -> Unit) {
     val scope = rememberCoroutineScope()
     val heartScale = remember { Animatable(1f) }
     val burstProgress = remember { Animatable(0f) }
@@ -908,121 +888,73 @@ fun AnimatedHeartButton(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
-        modifier = Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null
-        ) {
+        modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
             val nextLiked = !isLiked
             onToggleLike()
             scope.launch {
                 heartScale.snapTo(0.75f)
-                heartScale.animateTo(
-                    targetValue = 1.42f,
-                    animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing)
-                )
-                heartScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium)
-                )
+                heartScale.animateTo(1.42f, tween(130, easing = FastOutSlowInEasing))
+                heartScale.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium))
             }
             if (nextLiked) {
                 scope.launch {
                     showFloatingHearts = true
                     burstProgress.snapTo(0f)
-                    burstProgress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
-                    )
+                    burstProgress.animateTo(1f, tween(620, easing = FastOutSlowInEasing))
                     showFloatingHearts = false
                 }
             }
         }
     ) {
         Box(contentAlignment = Alignment.Center) {
-            // 4 Floating Small XML Hearts Rising & Fading via GPU graphicsLayer (Zero Frame Drop)
             if (showFloatingHearts) {
                 val p = burstProgress.value
                 val alphaVal = (1f - p).coerceIn(0f, 1f)
-                val particles = listOf(
+                listOf(
                     Triple(-14f, -34f, 0.55f),
                     Triple(13f, -38f, 0.50f),
                     Triple(-7f, -46f, 0.42f),
                     Triple(8f, -28f, 0.45f)
-                )
-                particles.forEach { (dx, dy, scaleFactor) ->
+                ).forEach { (dx, dy, scaleFactor) ->
                     Icon(
                         painter = filledPainter,
                         contentDescription = null,
                         tint = Color(0xFFF91880),
-                        modifier = Modifier
-                            .size(16.dp)
-                            .graphicsLayer {
-                                translationX = dx * p * density
-                                translationY = dy * p * density
-                                scaleX = scaleFactor * (1f + 0.25f * p)
-                                scaleY = scaleFactor * (1f + 0.25f * p)
-                                alpha = alphaVal
-                            }
+                        modifier = Modifier.size(16.dp).graphicsLayer {
+                            translationX = dx * p * density
+                            translationY = dy * p * density
+                            scaleX = scaleFactor * (1f + 0.25f * p)
+                            scaleY = scaleFactor * (1f + 0.25f * p)
+                            alpha = alphaVal
+                        }
                     )
                 }
             }
 
-            // Main Heart Icon with Pop Scale + Solid Red Fill
             Icon(
                 painter = if (isLiked) filledPainter else outlinePainter,
                 contentDescription = "Like",
                 tint = if (isLiked) Color(0xFFF91880) else activeTint,
-                modifier = Modifier
-                    .size(21.dp)
-                    .graphicsLayer {
-                        scaleX = heartScale.value
-                        scaleY = heartScale.value
-                    }
+                modifier = Modifier.size(21.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value }
             )
         }
 
         if (countText.isNotEmpty()) {
-            Text(
-                text = countText,
-                color = activeTint,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                style = MaterialTheme.typography.labelMedium
-            )
+            Text(text = countText, color = activeTint, fontSize = 14.sp, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
 
 @Composable
-fun ActionStat(
-    iconRes: Int,
-    countText: String,
-    label: String,
-    tint: Color,
-    onClick: () -> Unit = {}
-) {
+fun ActionStat(iconRes: Int, countText: String, label: String, tint: Color, onClick: () -> Unit = {}) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
-        modifier = Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null
-        ) { onClick() }
+        modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onClick() }
     ) {
-        Icon(
-            painter = painterResource(id = iconRes),
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(21.dp)
-        )
+        Icon(painter = painterResource(id = iconRes), contentDescription = label, tint = tint, modifier = Modifier.size(21.dp))
         if (countText.isNotEmpty()) {
-            Text(
-                text = countText,
-                color = tint,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                style = MaterialTheme.typography.labelMedium
-            )
+            Text(text = countText, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
