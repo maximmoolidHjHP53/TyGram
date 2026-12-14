@@ -7,3 +7,4 @@ apps/android/app/.cxx/
 backend/edge/node_modules/
 backend/edge/dist/
 backend/ai/venv/
+apps/android/app/src/main/jniLibs/
