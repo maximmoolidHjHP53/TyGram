@@ -35,6 +35,7 @@ class TyGramRepository {
 
     val blockedUserIds = mutableStateListOf<String>()
     val mutedUserIds = mutableStateListOf<String>()
+    val savedSearches = mutableStateListOf("tygram", "builder")
     val followingUserIds = mutableStateListOf("00000000-0000-0000-0000-000000000002")
 
     val threads = mutableStateListOf(
@@ -417,5 +418,27 @@ class TyGramRepository {
         )
         threads.add(0, newPost)
         currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
+    }
+
+    fun findExactUserMatch(rawQuery: String): ProfileRow? {
+        val q = rawQuery.trim().removePrefix("@").lowercase()
+        if (q.isEmpty()) return null
+        val allProfiles = (listOf(currentUser.value) + threads.map { it.author } + notifications.map { it.actor })
+            .distinctBy { it.id }
+            .filter { it.id !in blockedUserIds }
+        return allProfiles.firstOrNull {
+            it.username.lowercase() == q || it.displayName.lowercase() == q
+        }
+    }
+
+    fun toggleSavedSearch(rawQuery: String) {
+        val clean = rawQuery.trim()
+        if (clean.isEmpty()) return
+        val existing = savedSearches.firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (existing != null) {
+            savedSearches.remove(existing)
+        } else {
+            savedSearches.add(0, clean)
+        }
     }
 }

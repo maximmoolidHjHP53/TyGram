@@ -394,6 +394,7 @@ fun MainTabsScaffold(
                     onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
                 1 -> SearchScreen(
+                    repo = repo,
                     threads = repo.getVisibleRootThreads(),
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = onOpenThread,
@@ -930,6 +931,7 @@ fun FeedScreen(
 
 @Composable
 fun SearchScreen(
+    repo: TyGramRepository,
     threads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
@@ -940,44 +942,280 @@ fun SearchScreen(
     onVotePoll: (String, String) -> Unit = { _, _ -> }
 ) {
     var query by remember { mutableStateOf("") }
-    val filtered = remember(query, threads) {
-        if (query.isBlank()) threads
-        else threads.filter {
-            it.content.contains(query, ignoreCase = true) ||
-                it.author.displayName.contains(query, ignoreCase = true) ||
-                it.author.username.contains(query, ignoreCase = true)
+    val trimmedQuery = query.trim()
+
+    val exactUser = remember(trimmedQuery, repo.threads.size, repo.currentUser.value) {
+        repo.findExactUserMatch(trimmedQuery)
+    }
+
+    val filteredThreads = remember(trimmedQuery, threads) {
+        if (trimmedQuery.isEmpty()) emptyList()
+        else {
+            val cleanHandle = trimmedQuery.removePrefix("@")
+            threads.filter {
+                NativeBridge.fastMatchQuery(it.content, trimmedQuery) ||
+                    NativeBridge.fastMatchQuery(it.author.displayName, cleanHandle) ||
+                    NativeBridge.fastMatchQuery(it.author.username, cleanHandle)
+            }
         }
     }
+
+    val isQuerySaved = repo.savedSearches.any { it.equals(trimmedQuery, ignoreCase = true) }
+
     Column(modifier = Modifier.fillMaxSize()) {
+        // Rounded Search Bar with Clear Button
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            placeholder = { Text("Search threads or people", color = Color(0xFF71767B)) },
+            placeholder = { Text("Search exact username, name, or threads", color = Color(0xFF71767B)) },
+            leadingIcon = {
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_nav_search),
+                    contentDescription = "Search",
+                    tint = Color(0xFF71767B),
+                    modifier = Modifier.size(20.dp)
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    Text(
+                        text = "Clear",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .clickable { query = "" }
+                    )
+                }
+            },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White,
-                focusedBorderColor = Color(0xFF2F3336),
+                focusedBorderColor = Color(0xFF38BDF8),
                 unfocusedBorderColor = Color(0xFF2F3336),
                 focusedContainerColor = Color(0xFF16181C),
                 unfocusedContainerColor = Color(0xFF16181C)
             ),
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
         )
-        LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(filtered, key = { it.id }) { post ->
-                ThreadRow(
-                    post = post,
-                    hideLikeCounts = hideLikeCounts,
-                    onClick = { onOpenThread(post) },
-                    onUserClick = { onOpenUser(post.authorId) },
-                    onReply = { onReplyClick(post) },
-                    onToggleLike = { onToggleLike(post.id) },
-                    onToggleRepost = { onToggleRepost(post.id) },
-                    onVotePoll = { oid -> onVotePoll(post.id, oid) }
+
+        // Save Search Bar when user has typed a query
+        if (trimmedQuery.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Results for \"$trimmedQuery\"",
+                    color = Color(0xFF71767B),
+                    fontSize = 12.sp
                 )
-                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isQuerySaved) Color(0xFF1E293B) else Color(0xFF16181C))
+                        .border(1.dp, if (isQuerySaved) Color(0xFF38BDF8) else Color(0xFF2F3336), RoundedCornerShape(14.dp))
+                        .clickable { repo.toggleSavedSearch(trimmedQuery) }
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                ) {
+                    Text(
+                        text = if (isQuerySaved) "Saved" else "+ Save search",
+                        color = if (isQuerySaved) Color(0xFF38BDF8) else Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+        }
+
+        if (trimmedQuery.isEmpty()) {
+            // Saved Searches Section when Search Bar is empty
+            Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                Text(
+                    text = "Saved searches",
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(vertical = 8.dp)
+                )
+                if (repo.savedSearches.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "No saved searches yet. Type a username or keyword to save it.",
+                            color = Color(0xFF71767B),
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.fillMaxSize()) {
+                        items(repo.savedSearches, key = { it }) { savedTerm ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { query = savedTerm }
+                                    .padding(vertical = 12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_nav_search),
+                                        contentDescription = null,
+                                        tint = Color(0xFF71767B),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = savedTerm,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                }
+                                Text(
+                                    text = "×",
+                                    color = Color(0xFF71767B),
+                                    fontSize = 18.sp,
+                                    modifier = Modifier
+                                        .clickable { repo.savedSearches.remove(savedTerm) }
+                                        .padding(horizontal = 8.dp)
+                                )
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+                        }
+                    }
+                }
+            }
+        } else if (exactUser == null && filteredThreads.isEmpty()) {
+            // Clean Placeholder Only when Search Does Not Match Anything
+            Column(
+                modifier = Modifier.fillMaxSize().padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF16181C)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_nav_search),
+                        contentDescription = null,
+                        tint = Color(0xFF71767B),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = "No matches found",
+                    color = Color.White,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "No user or thread matched \"$trimmedQuery\". Try searching an exact username or display name.",
+                    color = Color(0xFF71767B),
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp
+                )
+            }
+        } else {
+            LazyColumn(modifier = Modifier.fillMaxSize()) {
+                // Exact User Match Card with Circle Profile Picture
+                if (exactUser != null) {
+                    item(key = "exact_user_${exactUser.id}") {
+                        val isFollowing = exactUser.id in repo.followingUserIds
+                        val isMe = exactUser.id == repo.currentUser.value.id
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(Color(0xFF121418))
+                                .border(1.dp, Color(0xFF262A32), RoundedCornerShape(18.dp))
+                                .clickable { onOpenUser(exactUser.id) }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircleAvatar(
+                                initial = exactUser.displayName.take(1),
+                                sizeDp = 50,
+                                bgColor = Color(0xFF1D9BF0),
+                                avatarUrl = exactUser.avatarUrl
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = exactUser.displayName,
+                                        color = Color.White,
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    if (exactUser.isVerified) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(
+                                            painter = painterResource(id = R.drawable.ic_verified),
+                                            contentDescription = "Verified",
+                                            tint = Color.Unspecified,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "@${exactUser.username} • ${exactUser.followersCount} followers",
+                                    color = Color(0xFF71767B),
+                                    fontSize = 13.sp
+                                )
+                            }
+                            if (!isMe) {
+                                Button(
+                                    onClick = { repo.toggleFollow(exactUser.id) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isFollowing) Color(0xFF1F232B) else Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isFollowing) "Following" else "Follow",
+                                        color = if (isFollowing) Color.White else Color.Black,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                items(filteredThreads, key = { it.id }) { post ->
+                    ThreadRow(
+                        post = post,
+                        hideLikeCounts = hideLikeCounts,
+                        onClick = { onOpenThread(post) },
+                        onUserClick = { onOpenUser(post.authorId) },
+                        onReply = { onReplyClick(post) },
+                        onToggleLike = { onToggleLike(post.id) },
+                        onToggleRepost = { onToggleRepost(post.id) },
+                        onVotePoll = { oid -> onVotePoll(post.id, oid) }
+                    )
+                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+                }
             }
         }
     }
