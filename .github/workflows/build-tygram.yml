@@ -1,9 +1,13 @@
-name: Build TyGram Polyglot App
+name: Build TyGram Polyglot App (Cached)
 
 on:
   push:
     branches: [ main, master ]
   workflow_dispatch:
+
+env:
+  NDK_VERSION: "26.3.11579264"
+  CMAKE_VERSION: "3.22.1"
 
 jobs:
   build-tygram:
@@ -19,31 +23,60 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Set up Android SDK & NDK
+      - name: Cache Android NDK & CMake
+        id: cache-android-ndk
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/ndk/${{ env.NDK_VERSION }}
+            /usr/local/lib/android/sdk/cmake/${{ env.CMAKE_VERSION }}
+          key: android-ndk-${{ env.NDK_VERSION }}-cmake-${{ env.CMAKE_VERSION }}
+
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
       - name: Install Android NDK & CMake
-        run: sdkmanager --install "ndk;26.3.11579264" "cmake;3.22.1"
+        if: steps.cache-android-ndk.outputs.cache-hit != 'true'
+        run: sdkmanager --install "ndk;${{ env.NDK_VERSION }}" "cmake;${{ env.CMAKE_VERSION }}"
 
       - name: Set up Rust & Android Targets
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
 
+      - name: Cache Rust Crates & Build Artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core/rust-engine
+
+      - name: Cache cargo-ndk Binary
+        id: cache-cargo-ndk
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-v1
+
       - name: Install cargo-ndk
+        if: steps.cache-cargo-ndk.outputs.cache-hit != 'true'
         run: cargo install cargo-ndk
 
       - name: Compile Rust Core Engine (.so)
         working-directory: core/rust-engine
-        run: |
-          cargo ndk -t arm64-v8a -t x86_64 -o ../../apps/android/app/src/main/jniLibs build --release
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ../../apps/android/app/src/main/jniLibs build --release
+
+      - name: Set up Node.js with npm Cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: backend/edge/package.json
 
       - name: Verify TypeScript Edge & Python AI Backend
         run: |
           cd backend/edge && npm install && npx tsc && node dist/feedEdgeHandler.js
           cd ../ai && python3 feed_ranker.py
 
-      - name: Set up Gradle
+      - name: Set up Gradle with Permanent Cache
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
@@ -57,3 +90,4 @@ jobs:
         with:
           name: TyGram-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30
