@@ -254,9 +254,10 @@ fun FeedScreen(
     onToggleRepost: (String) -> Unit
 ) {
     val statusText = remember {
-        val engine = runCatching { NativeBridge.getRustEngineStatus() }.getOrDefault("Rust Core Ready")
+        val rust = runCatching { NativeBridge.getRustEngineStatus() }.getOrDefault("Rust Core Ready")
+        val cpp = runCatching { NativeBridge.getCppEngineVersion() }.getOrDefault("C++ Media Ready")
         val dbMode = if (SupabaseConfig.isLiveConnected) "Supabase Live" else "Schema Wired (Local Mode)"
-        "$engine • $dbMode"
+        "$rust • $cpp • $dbMode"
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item {

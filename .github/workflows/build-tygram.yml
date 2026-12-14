@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
   NDK_VERSION: "26.3.11579264"
@@ -96,3 +99,11 @@ jobs:
           name: TyGram-debug-apk
           path: apps/android/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
+
+      - name: Publish Direct APK to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-latest
+          name: TyGram v1.0.0 (Latest Build)
+          files: apps/android/app/build/outputs/apk/debug/app-debug.apk
+          prerelease: true
