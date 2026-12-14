@@ -178,4 +178,20 @@ class TyGramRepository {
             followingUserIds.remove(targetUserId)
         }
     }
+
+    fun updateProfile(displayName: String, username: String, bio: String, websiteUrl: String) {
+        val cleanUser = username.trim().lowercase().replace(Regex("[^a-z0-9_.]"), "")
+        val updated = currentUser.value.copy(
+            displayName = displayName.trim().ifBlank { currentUser.value.displayName },
+            username = if (cleanUser.length >= 3) cleanUser else currentUser.value.username,
+            bio = bio.trim().take(160),
+            websiteUrl = websiteUrl.trim()
+        )
+        currentUser.value = updated
+        for (i in threads.indices) {
+            if (threads[i].authorId == updated.id) {
+                threads[i] = threads[i].copy(author = updated)
+            }
+        }
+    }
 }

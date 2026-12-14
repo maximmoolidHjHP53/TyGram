@@ -48,20 +48,50 @@ fun TyGramMainApp() {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
+    var showEditProfile by remember { mutableStateOf(false) }
+    var showActivity by remember { mutableStateOf(false) }
+    var showSecurity by remember { mutableStateOf(false) }
     var activeThreadId by remember { mutableStateOf<String?>(null) }
 
     // New Thread Composer vs Comment Sheet state
     var showNewThreadSheet by remember { mutableStateOf(false) }
     var commentSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
 
+    if (showActivity) {
+        YourActivityScreen(
+            liked = repo.threads.filter { it.isLikedByMe },
+            reposted = repo.threads.filter { it.isRepostedByMe },
+            replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
+            onBack = { showActivity = false }
+        )
+        return
+    }
+    if (showSecurity) {
+        SecurityInfoScreen(profile = currentUser, onBack = { showSecurity = false })
+        return
+    }
     if (showSettings) {
-        SettingsScreen(
+        FullSettingsScreen(
+            profile = currentUser,
             isPrivateAccount = currentUser.isPrivate,
             onTogglePrivate = { repo.updatePrivacy(it) },
             settings = userSettings,
             onUpdateSettings = { repo.updateSettings(it) },
+            blockedCount = repo.blockedUserIds.size,
+            mutedCount = repo.mutedUserIds.size,
+            onOpenEditProfile = { showEditProfile = true },
+            onOpenActivity = { showActivity = true },
+            onOpenSecurity = { showSecurity = true },
+            onLogout = { showSettings = false; selectedTab = 0 },
             onBack = { showSettings = false }
         )
+        if (showEditProfile) {
+            EditProfileBottomSheet(
+                profile = currentUser,
+                onDismiss = { showEditProfile = false },
+                onSave = { n, u, b, w -> repo.updateProfile(n, u, b, w); showEditProfile = false }
+            )
+        }
         return
     }
 
@@ -165,6 +195,7 @@ fun TyGramMainApp() {
                 )
                 3 -> InboxScreen(items = repo.notifications)
                 4 -> ProfileScreen(
+                    onEditProfileClick = { showEditProfile = true },
                     profile = currentUser,
                     userThreads = repo.threads.filter { it.authorId == currentUser.id },
                     hideLikeCounts = userSettings.hideLikeCounts,
@@ -190,6 +221,13 @@ fun TyGramMainApp() {
         }
 
         // New Root Thread Sheet
+        if (showEditProfile) {
+            EditProfileBottomSheet(
+                profile = currentUser,
+                onDismiss = { showEditProfile = false },
+                onSave = { n, u, b, w -> repo.updateProfile(n, u, b, w); showEditProfile = false }
+            )
+        }
         if (showNewThreadSheet) {
             NewThreadBottomSheet(
                 currentUser = currentUser,
@@ -646,6 +684,7 @@ fun InboxScreen(items: List<NotificationRow>) {
 @Composable
 fun ProfileScreen(
     profile: ProfileRow,
+    onEditProfileClick: () -> Unit = {},
     userThreads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
@@ -695,6 +734,16 @@ fun ProfileScreen(
                     color = Color(0xFF71767B),
                     style = MaterialTheme.typography.labelMedium
                 )
+                Spacer(modifier = Modifier.height(14.dp))
+                OutlinedButton(
+                    onClick = { onEditProfileClick() },
+                    shape = RoundedCornerShape(10.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2F3336)),
+                    contentPadding = PaddingValues(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Edit profile", color = Color.White, style = MaterialTheme.typography.titleMedium, fontSize = 14.sp)
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
