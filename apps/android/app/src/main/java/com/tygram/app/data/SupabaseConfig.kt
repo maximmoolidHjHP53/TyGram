@@ -1,0 +1,29 @@
+package com.tygram.app.data
+
+object SupabaseConfig {
+    // Keep empty for local offline mode; paste your Supabase Project URL & Anon Key later
+    const val SUPABASE_URL = ""
+    const val SUPABASE_ANON_KEY = ""
+
+    val isLiveConnected: Boolean
+        get() = SUPABASE_URL.isNotBlank() && SUPABASE_ANON_KEY.isNotBlank()
+
+    // Exact SQL table & bucket mappings from supabase/migrations/
+    object Tables {
+        const val PROFILES = "profiles"
+        const val USER_SETTINGS = "user_settings"
+        const val THREADS = "threads"
+        const val THREAD_MEDIA = "thread_media"
+        const val THREAD_LIKES = "thread_likes"
+        const val THREAD_REPOSTS = "thread_reposts"
+        const val FOLLOWS = "follows"
+        const val BLOCKS = "blocks"
+        const val MUTES = "mutes"
+        const val NOTIFICATIONS = "notifications"
+    }
+
+    object Buckets {
+        const val AVATARS = "avatars"
+        const val THREAD_MEDIA = "thread-media"
+    }
+}

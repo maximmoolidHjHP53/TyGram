@@ -1,0 +1,181 @@
+package com.tygram.app.data
+
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+
+class TyGramRepository {
+    val currentUser = mutableStateOf(
+        ProfileRow(
+            id = "00000000-0000-0000-0000-000000000001",
+            username = "founder",
+            displayName = "Founder",
+            bio = "Building TyGram — native Kotlin, Rust, C++, TypeScript & Python social stack.",
+            isVerified = true,
+            followersCount = 1240,
+            followingCount = 180,
+            threadsCount = 2
+        )
+    )
+
+    val settings = mutableStateOf(
+        UserSettingsRow(userId = currentUser.value.id)
+    )
+
+    val blockedUserIds = mutableStateListOf<String>()
+    val mutedUserIds = mutableStateListOf<String>()
+    val followingUserIds = mutableStateListOf("00000000-0000-0000-0000-000000000002")
+
+    val threads = mutableStateListOf(
+        ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000001",
+            authorId = "00000000-0000-0000-0000-000000000002",
+            content = "Welcome to TyGram — built on Kotlin, Rust, and C++ for zero-lag threads.",
+            repliesCount = 1,
+            repostsCount = 18,
+            likesCount = 310,
+            timeAgo = "2m",
+            author = ProfileRow(
+                id = "00000000-0000-0000-0000-000000000002",
+                username = "tygram",
+                displayName = "TyGram Official",
+                isVerified = true
+            )
+        ),
+        ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000002",
+            authorId = "00000000-0000-0000-0000-000000000003",
+            content = "Compiling native Rust + Compose directly inside Termux on Android 15 feels unreal.",
+            repliesCount = 0,
+            repostsCount = 4,
+            likesCount = 84,
+            timeAgo = "14m",
+            author = ProfileRow(
+                id = "00000000-0000-0000-0000-000000000003",
+                username = "builder",
+                displayName = "Dev Builder",
+                isVerified = false
+            )
+        ),
+        ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000003",
+            authorId = "00000000-0000-0000-0000-000000000001",
+            parentId = "10000000-0000-0000-0000-000000000001",
+            rootId = "10000000-0000-0000-0000-000000000001",
+            content = "Every single icon is a crisp XML vector drawable with Inter 4.1 typography.",
+            repliesCount = 0,
+            repostsCount = 1,
+            likesCount = 19,
+            timeAgo = "1m",
+            author = currentUser.value
+        )
+    )
+
+    val notifications = mutableStateListOf(
+        NotificationRow(
+            id = "20000000-0000-0000-0000-000000000001",
+            recipientId = currentUser.value.id,
+            actor = ProfileRow(
+                id = "00000000-0000-0000-0000-000000000002",
+                username = "tygram",
+                displayName = "TyGram Official",
+                isVerified = true
+            ),
+            type = "like",
+            threadId = "10000000-0000-0000-0000-000000000003",
+            snippet = "Every single icon is a crisp XML vector drawable...",
+            timeAgo = "1m"
+        ),
+        NotificationRow(
+            id = "20000000-0000-0000-0000-000000000002",
+            recipientId = currentUser.value.id,
+            actor = ProfileRow(
+                id = "00000000-0000-0000-0000-000000000003",
+                username = "builder",
+                displayName = "Dev Builder"
+            ),
+            type = "follow",
+            snippet = "Started following @founder",
+            timeAgo = "12m"
+        )
+    )
+
+    // RLS-mirrored Feed Query (filters out blocked & muted authors automatically)
+    fun getVisibleRootThreads(): List<ThreadRowModel> {
+        return threads.filter {
+            it.parentId == null &&
+                it.authorId !in blockedUserIds &&
+                it.authorId !in mutedUserIds
+        }
+    }
+
+    fun getRepliesForThread(threadId: String): List<ThreadRowModel> {
+        return threads.filter {
+            it.parentId == threadId && it.authorId !in blockedUserIds
+        }
+    }
+
+    // Maps to INSERT INTO public.threads
+    fun publishThread(content: String, parentId: String? = null) {
+        val newThread = ThreadRowModel(
+            id = System.currentTimeMillis().toString(),
+            authorId = currentUser.value.id,
+            parentId = parentId,
+            rootId = parentId,
+            content = content.trim(),
+            timeAgo = "now",
+            author = currentUser.value
+        )
+        threads.add(0, newThread)
+        currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
+
+        if (parentId != null) {
+            val idx = threads.indexOfFirst { it.id == parentId }
+            if (idx != -1) {
+                threads[idx] = threads[idx].copy(repliesCount = threads[idx].repliesCount + 1)
+            }
+        }
+    }
+
+    // Maps to INSERT / DELETE on public.thread_likes + atomic counter trigger
+    fun toggleLike(threadId: String) {
+        val idx = threads.indexOfFirst { it.id == threadId }
+        if (idx != -1) {
+            val item = threads[idx]
+            val nextLiked = !item.isLikedByMe
+            threads[idx] = item.copy(
+                isLikedByMe = nextLiked,
+                likesCount = if (nextLiked) item.likesCount + 1 else (item.likesCount - 1).coerceAtLeast(0)
+            )
+        }
+    }
+
+    // Maps to INSERT / DELETE on public.thread_reposts
+    fun toggleRepost(threadId: String) {
+        val idx = threads.indexOfFirst { it.id == threadId }
+        if (idx != -1) {
+            val item = threads[idx]
+            val nextReposted = !item.isRepostedByMe
+            threads[idx] = item.copy(
+                isRepostedByMe = nextReposted,
+                repostsCount = if (nextReposted) item.repostsCount + 1 else (item.repostsCount - 1).coerceAtLeast(0)
+            )
+        }
+    }
+
+    // Maps to UPDATE public.profiles & public.user_settings
+    fun updatePrivacy(isPrivate: Boolean) {
+        currentUser.value = currentUser.value.copy(isPrivate = isPrivate)
+    }
+
+    fun updateSettings(newSettings: UserSettingsRow) {
+        settings.value = newSettings
+    }
+
+    // Maps to INSERT INTO public.blocks
+    fun blockUser(targetUserId: String) {
+        if (targetUserId != currentUser.value.id && targetUserId !in blockedUserIds) {
+            blockedUserIds.add(targetUserId)
+            followingUserIds.remove(targetUserId)
+        }
+    }
+}

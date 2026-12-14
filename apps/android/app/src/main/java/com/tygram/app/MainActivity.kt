@@ -1,0 +1,667 @@
+package com.tygram.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.tygram.app.data.*
+import com.tygram.app.ui.theme.TyGramTypography
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent {
+            MaterialTheme(typography = TyGramTypography) {
+                TyGramMainApp()
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun TyGramMainApp() {
+    val repo = remember { TyGramRepository() }
+    val currentUser by repo.currentUser
+    val userSettings by repo.settings
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var showSettings by remember { mutableStateOf(false) }
+    var activeThreadId by remember { mutableStateOf<String?>(null) }
+    var showComposer by remember { mutableStateOf(false) }
+    var replyTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
+    var draftText by remember { mutableStateOf("") }
+
+    if (showSettings) {
+        SettingsScreen(
+            isPrivateAccount = currentUser.isPrivate,
+            onTogglePrivate = { repo.updatePrivacy(it) },
+            settings = userSettings,
+            onUpdateSettings = { repo.updateSettings(it) },
+            onBack = { showSettings = false }
+        )
+        return
+    }
+
+    val activeThread = repo.threads.find { it.id == activeThreadId }
+    if (activeThread != null) {
+        ThreadDetailScreen(
+            rootPost = activeThread,
+            replies = repo.getRepliesForThread(activeThread.id),
+            hideLikeCounts = userSettings.hideLikeCounts,
+            onBack = { activeThreadId = null },
+            onReplyClick = {
+                replyTarget = activeThread
+                showComposer = true
+            },
+            onToggleLike = { repo.toggleLike(it) },
+            onToggleRepost = { repo.toggleRepost(it) }
+        )
+        return
+    }
+
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            CenterAlignedTopAppBar(
+                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                    containerColor = Color(0xFF000000),
+                    titleContentColor = Color.White
+                ),
+                title = {
+                    Text(
+                        text = when (selectedTab) {
+                            0 -> "TyGram"
+                            1 -> "Search"
+                            3 -> "Inbox"
+                            4 -> "Profile"
+                            else -> "TyGram"
+                        },
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                },
+                actions = {
+                    if (selectedTab == 4) {
+                        IconButton(onClick = { showSettings = true }) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_settings),
+                                contentDescription = "Settings",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar(containerColor = Color(0xFF000000), tonalElevation = 0.dp) {
+                val navItems = listOf(
+                    Pair(0, R.drawable.ic_nav_home),
+                    Pair(1, R.drawable.ic_nav_search),
+                    Pair(2, R.drawable.ic_nav_compose),
+                    Pair(3, R.drawable.ic_nav_inbox),
+                    Pair(4, R.drawable.ic_nav_profile)
+                )
+                navItems.forEach { (index, iconRes) ->
+                    NavigationBarItem(
+                        selected = selectedTab == index,
+                        onClick = {
+                            if (index == 2) {
+                                replyTarget = null
+                                showComposer = true
+                            } else {
+                                selectedTab = index
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(id = iconRes),
+                                contentDescription = "Tab $index",
+                                tint = if (selectedTab == index && index != 2) Color.White else Color(0xFF71767B),
+                                modifier = Modifier.size(24.dp)
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent)
+                    )
+                }
+            }
+        }
+    ) { padding ->
+        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
+            when (selectedTab) {
+                0 -> FeedScreen(
+                    threads = repo.getVisibleRootThreads(),
+                    hideLikeCounts = userSettings.hideLikeCounts,
+                    onOpenThread = { activeThreadId = it.id },
+                    onReplyClick = {
+                        replyTarget = it
+                        showComposer = true
+                    },
+                    onToggleLike = { repo.toggleLike(it) },
+                    onToggleRepost = { repo.toggleRepost(it) }
+                )
+                1 -> SearchScreen(
+                    threads = repo.getVisibleRootThreads(),
+                    hideLikeCounts = userSettings.hideLikeCounts,
+                    onOpenThread = { activeThreadId = it.id }
+                )
+                3 -> InboxScreen(items = repo.notifications)
+                4 -> ProfileScreen(
+                    profile = currentUser,
+                    userThreads = repo.threads.filter { it.authorId == currentUser.id },
+                    hideLikeCounts = userSettings.hideLikeCounts,
+                    onOpenThread = { activeThreadId = it.id },
+                    onToggleLike = { repo.toggleLike(it) },
+                    onToggleRepost = { repo.toggleRepost(it) }
+                )
+            }
+        }
+
+        if (showComposer) {
+            ModalBottomSheet(
+                onDismissRequest = { showComposer = false },
+                containerColor = Color(0xFF16181C)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = Color(0xFF71767B),
+                            modifier = Modifier.clickable { showComposer = false }
+                        )
+                        Text(
+                            text = if (replyTarget != null) "Reply to @${replyTarget!!.author.username}" else "New thread",
+                            color = Color.White,
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Button(
+                            onClick = {
+                                if (draftText.isNotBlank()) {
+                                    repo.publishThread(content = draftText, parentId = replyTarget?.id)
+                                    draftText = ""
+                                    replyTarget = null
+                                    showComposer = false
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text("Post", color = Color.Black, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = draftText,
+                        onValueChange = { if (it.length <= 500) draftText = it },
+                        placeholder = {
+                            Text(
+                                text = if (replyTarget != null) "Reply to thread..." else "Start a thread...",
+                                color = Color(0xFF71767B)
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(140.dp)
+                    )
+                    Text(
+                        text = "${500 - draftText.length}",
+                        color = Color(0xFF71767B),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.align(Alignment.End)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FeedScreen(
+    threads: List<ThreadRowModel>,
+    hideLikeCounts: Boolean,
+    onOpenThread: (ThreadRowModel) -> Unit,
+    onReplyClick: (ThreadRowModel) -> Unit,
+    onToggleLike: (String) -> Unit,
+    onToggleRepost: (String) -> Unit
+) {
+    val statusText = remember {
+        val engine = runCatching { NativeBridge.getRustEngineStatus() }.getOrDefault("Rust Core Ready")
+        val dbMode = if (SupabaseConfig.isLiveConnected) "Supabase Live" else "Schema Wired (Local Mode)"
+        "$engine • $dbMode"
+    }
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelMedium,
+                color = Color(0xFF71767B),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+        }
+        items(threads, key = { it.id }) { post ->
+            ThreadRow(
+                post = post,
+                hideLikeCounts = hideLikeCounts,
+                onClick = { onOpenThread(post) },
+                onReply = { onReplyClick(post) },
+                onToggleLike = { onToggleLike(post.id) },
+                onToggleRepost = { onToggleRepost(post.id) }
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+        }
+    }
+}
+
+@Composable
+fun SearchScreen(
+    threads: List<ThreadRowModel>,
+    hideLikeCounts: Boolean,
+    onOpenThread: (ThreadRowModel) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(query, threads) {
+        if (query.isBlank()) threads
+        else threads.filter {
+            it.content.contains(query, ignoreCase = true) ||
+                it.author.displayName.contains(query, ignoreCase = true) ||
+                it.author.username.contains(query, ignoreCase = true)
+        }
+    }
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            placeholder = { Text("Search threads or people", color = Color(0xFF71767B)) },
+            singleLine = true,
+            shape = RoundedCornerShape(14.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = Color.White,
+                unfocusedTextColor = Color.White,
+                focusedBorderColor = Color(0xFF2F3336),
+                unfocusedBorderColor = Color(0xFF2F3336),
+                focusedContainerColor = Color(0xFF16181C),
+                unfocusedContainerColor = Color(0xFF16181C)
+            ),
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
+        )
+        LazyColumn(modifier = Modifier.fillMaxSize()) {
+            items(filtered, key = { it.id }) { post ->
+                ThreadRow(post = post, hideLikeCounts = hideLikeCounts, onClick = { onOpenThread(post) })
+                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            }
+        }
+    }
+}
+
+@Composable
+fun InboxScreen(items: List<NotificationRow>) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        items(items, key = { it.id }) { item ->
+            val actionLabel = when (item.type) {
+                "like" -> "liked your thread"
+                "reply" -> "replied to you"
+                "repost" -> "reposted your thread"
+                "follow" -> "followed you"
+                else -> "interacted with you"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF2F3336)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(item.actor.displayName.take(1), color = Color.White, style = MaterialTheme.typography.titleMedium)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row {
+                        Text(item.actor.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(actionLabel, color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Text(item.snippet, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                }
+                Text(item.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+        }
+    }
+}
+
+@Composable
+fun ProfileScreen(
+    profile: ProfileRow,
+    userThreads: List<ThreadRowModel>,
+    hideLikeCounts: Boolean,
+    onOpenThread: (ThreadRowModel) -> Unit,
+    onToggleLike: (String) -> Unit,
+    onToggleRepost: (String) -> Unit
+) {
+    LazyColumn(modifier = Modifier.fillMaxSize()) {
+        item {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(profile.displayName, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+                            if (profile.isVerified) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_verified),
+                                    contentDescription = "Verified",
+                                    tint = Color.Unspecified,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (profile.isPrivate) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_lock),
+                                    contentDescription = "Private",
+                                    tint = Color(0xFF71767B),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                        Text("@${profile.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
+                    }
+                    Box(
+                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF1D9BF0)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(profile.displayName.take(1), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(profile.bio, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
+                Spacer(modifier = Modifier.height(12.dp))
+                Text(
+                    text = "${profile.followersCount} followers • ${profile.threadsCount} threads",
+                    color = Color(0xFF71767B),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+        }
+        items(userThreads, key = { it.id }) { post ->
+            ThreadRow(
+                post = post,
+                hideLikeCounts = hideLikeCounts,
+                onClick = { onOpenThread(post) },
+                onToggleLike = { onToggleLike(post.id) },
+                onToggleRepost = { onToggleRepost(post.id) }
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ThreadDetailScreen(
+    rootPost: ThreadRowModel,
+    replies: List<ThreadRowModel>,
+    hideLikeCounts: Boolean,
+    onBack: () -> Unit,
+    onReplyClick: () -> Unit,
+    onToggleLike: (String) -> Unit,
+    onToggleRepost: (String) -> Unit
+) {
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0xFF000000),
+                    titleContentColor = Color.White
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(painter = painterResource(id = R.drawable.ic_back), contentDescription = "Back", tint = Color.White)
+                    }
+                },
+                title = { Text("Thread", style = MaterialTheme.typography.titleLarge) }
+            )
+        }
+    ) { padding ->
+        LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
+            item {
+                ThreadRow(
+                    post = rootPost,
+                    hideLikeCounts = hideLikeCounts,
+                    onReply = onReplyClick,
+                    onToggleLike = { onToggleLike(rootPost.id) },
+                    onToggleRepost = { onToggleRepost(rootPost.id) }
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            }
+            items(replies, key = { it.id }) { reply ->
+                ThreadRow(
+                    post = reply,
+                    hideLikeCounts = hideLikeCounts,
+                    onToggleLike = { onToggleLike(reply.id) },
+                    onToggleRepost = { onToggleRepost(reply.id) }
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    isPrivateAccount: Boolean,
+    onTogglePrivate: (Boolean) -> Unit,
+    settings: UserSettingsRow,
+    onUpdateSettings: (UserSettingsRow) -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color(0xFF000000),
+                    titleContentColor = Color.White
+                ),
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(painter = painterResource(id = R.drawable.ic_back), contentDescription = "Back", tint = Color.White)
+                    }
+                },
+                title = { Text("Settings", style = MaterialTheme.typography.titleLarge) }
+            )
+        }
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
+            SettingToggleRow(iconRes = R.drawable.ic_lock, title = "Private profile", checked = isPrivateAccount, onCheckedChange = onTogglePrivate)
+            SettingToggleRow(
+                iconRes = R.drawable.ic_like,
+                title = "Hide like counts",
+                checked = settings.hideLikeCounts,
+                onCheckedChange = { onUpdateSettings(settings.copy(hideLikeCounts = it)) }
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336), modifier = Modifier.padding(vertical = 12.dp))
+            SettingToggleRow(
+                iconRes = R.drawable.ic_bell,
+                title = "Push notifications: Likes",
+                checked = settings.pushLikes,
+                onCheckedChange = { onUpdateSettings(settings.copy(pushLikes = it)) }
+            )
+            SettingToggleRow(
+                iconRes = R.drawable.ic_bell,
+                title = "Push notifications: Replies",
+                checked = settings.pushReplies,
+                onCheckedChange = { onUpdateSettings(settings.copy(pushReplies = it)) }
+            )
+            SettingToggleRow(
+                iconRes = R.drawable.ic_bell,
+                title = "Push notifications: Reposts",
+                checked = settings.pushReposts,
+                onCheckedChange = { onUpdateSettings(settings.copy(pushReposts = it)) }
+            )
+            SettingToggleRow(
+                iconRes = R.drawable.ic_bell,
+                title = "Push notifications: Follows",
+                checked = settings.pushFollows,
+                onCheckedChange = { onUpdateSettings(settings.copy(pushFollows = it)) }
+            )
+        }
+    }
+}
+
+@Composable
+fun SettingToggleRow(iconRes: Int, title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(painter = painterResource(id = iconRes), contentDescription = title, tint = Color.White, modifier = Modifier.size(20.dp))
+            Text(title, color = Color.White, style = MaterialTheme.typography.bodyLarge)
+        }
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+@Composable
+fun ThreadRow(
+    post: ThreadRowModel,
+    hideLikeCounts: Boolean,
+    onClick: () -> Unit = {},
+    onReply: () -> Unit = {},
+    onToggleLike: () -> Unit = {},
+    onToggleRepost: () -> Unit = {}
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF1D9BF0)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(post.author.displayName.take(1), color = Color.White, style = MaterialTheme.typography.titleMedium)
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Box(modifier = Modifier.width(2.dp).height(36.dp).background(Color(0xFF2F3336)))
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(post.author.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                if (post.author.isVerified) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_verified),
+                        contentDescription = "Verified",
+                        tint = Color.Unspecified,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("@${post.author.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.weight(1f))
+                Text(post.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+            }
+
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(post.content, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                ActionStat(
+                    iconRes = R.drawable.ic_reply,
+                    countText = post.repliesCount.toString(),
+                    label = "Reply",
+                    tint = Color(0xFF71767B),
+                    onClick = onReply
+                )
+                ActionStat(
+                    iconRes = R.drawable.ic_repost,
+                    countText = post.repostsCount.toString(),
+                    label = "Repost",
+                    tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF71767B),
+                    onClick = onToggleRepost
+                )
+                ActionStat(
+                    iconRes = R.drawable.ic_like,
+                    countText = if (hideLikeCounts) "" else post.likesCount.toString(),
+                    label = "Like",
+                    tint = if (post.isLikedByMe) Color(0xFFF91880) else Color(0xFF71767B),
+                    onClick = onToggleLike
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ActionStat(
+    iconRes: Int,
+    countText: String,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit = {}
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.clickable { onClick() }
+    ) {
+        Icon(
+            painter = painterResource(id = iconRes),
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(18.dp)
+        )
+        if (countText.isNotEmpty()) {
+            Text(text = countText, color = tint, fontSize = 13.sp, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}

@@ -1,0 +1,9 @@
+core/rust-engine/target/
+core/cpp-media/libtygram_media.so
+apps/android/.gradle/
+apps/android/build/
+apps/android/app/build/
+apps/android/app/.cxx/
+backend/edge/node_modules/
+backend/edge/dist/
+backend/ai/venv/
