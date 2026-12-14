@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import math
 import json
+import sys
 
 @dataclass
 class ThreadCandidate:
@@ -42,6 +43,14 @@ def rank_for_you_feed(candidates: list[ThreadCandidate]) -> list[dict]:
     return sorted(ranked, key=lambda x: x["score"], reverse=True)
 
 if __name__ == "__main__":
+    if not sys.stdin.isatty():
+        raw = sys.stdin.read().strip()
+        if raw:
+            payload = json.loads(raw)
+            items = [ThreadCandidate(**row) for row in payload]
+            print(json.dumps(rank_for_you_feed(items)))
+            sys.exit(0)
+
     now_iso = datetime.now(timezone.utc).isoformat()
     sample_feed = [
         ThreadCandidate("1", "u1", "Welcome to TyGram Threads.", 310, 42, 18, now_iso, True, True),

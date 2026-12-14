@@ -1,5 +1,7 @@
 package com.tygram.app.data
 
+import com.tygram.app.NativeBridge
+
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 
@@ -214,6 +216,13 @@ class TyGramRepository {
         } else {
             followingUserIds.add(targetUserId)
             currentUser.value = currentUser.value.copy(followingCount = currentUser.value.followingCount + 1)
+        }
+    }
+
+    fun getRankedForYouThreads(): List<ThreadRowModel> {
+        return getVisibleRootThreads().sortedByDescending { post ->
+            val ageMins = if (post.timeAgo == "now") 1L else post.timeAgo.filter { it.isDigit() }.toLongOrNull() ?: 10L
+            NativeBridge.safeRankScore(post.likesCount, post.repliesCount, post.repostsCount, ageMins, post.author.isVerified)
         }
     }
 }
