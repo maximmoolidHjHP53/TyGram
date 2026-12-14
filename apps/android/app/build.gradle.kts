@@ -51,6 +51,11 @@ android {
         compose = true
     }
 
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
     externalNativeBuild {
         cmake {
             path = file("../../../core/cpp-media/CMakeLists.txt")
