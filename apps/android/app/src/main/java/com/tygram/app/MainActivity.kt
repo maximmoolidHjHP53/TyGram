@@ -3,8 +3,11 @@ package com.tygram.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -16,12 +19,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tygram.app.data.*
 import com.tygram.app.ui.theme.TyGramTypography
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -44,9 +49,10 @@ fun TyGramMainApp() {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
     var activeThreadId by remember { mutableStateOf<String?>(null) }
-    var showComposer by remember { mutableStateOf(false) }
-    var replyTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
-    var draftText by remember { mutableStateOf("") }
+
+    // New Thread Composer vs Comment Sheet state
+    var showNewThreadSheet by remember { mutableStateOf(false) }
+    var commentSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
 
     if (showSettings) {
         SettingsScreen(
@@ -66,10 +72,7 @@ fun TyGramMainApp() {
             replies = repo.getRepliesForThread(activeThread.id),
             hideLikeCounts = userSettings.hideLikeCounts,
             onBack = { activeThreadId = null },
-            onReplyClick = {
-                replyTarget = activeThread
-                showComposer = true
-            },
+            onReplyClick = { commentSheetTarget = activeThread },
             onToggleLike = { repo.toggleLike(it) },
             onToggleRepost = { repo.toggleRepost(it) }
         )
@@ -123,8 +126,7 @@ fun TyGramMainApp() {
                         selected = selectedTab == index,
                         onClick = {
                             if (index == 2) {
-                                replyTarget = null
-                                showComposer = true
+                                showNewThreadSheet = true
                             } else {
                                 selectedTab = index
                             }
@@ -134,7 +136,7 @@ fun TyGramMainApp() {
                                 painter = painterResource(id = iconRes),
                                 contentDescription = "Tab $index",
                                 tint = if (selectedTab == index && index != 2) Color.White else Color(0xFF71767B),
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(25.dp)
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent)
@@ -149,17 +151,17 @@ fun TyGramMainApp() {
                     threads = repo.getVisibleRootThreads(),
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = { activeThreadId = it.id },
-                    onReplyClick = {
-                        replyTarget = it
-                        showComposer = true
-                    },
+                    onReplyClick = { commentSheetTarget = it },
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) }
                 )
                 1 -> SearchScreen(
                     threads = repo.getVisibleRootThreads(),
                     hideLikeCounts = userSettings.hideLikeCounts,
-                    onOpenThread = { activeThreadId = it.id }
+                    onOpenThread = { activeThreadId = it.id },
+                    onReplyClick = { commentSheetTarget = it },
+                    onToggleLike = { repo.toggleLike(it) },
+                    onToggleRepost = { repo.toggleRepost(it) }
                 )
                 3 -> InboxScreen(items = repo.notifications)
                 4 -> ProfileScreen(
@@ -167,80 +169,355 @@ fun TyGramMainApp() {
                     userThreads = repo.threads.filter { it.authorId == currentUser.id },
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = { activeThreadId = it.id },
+                    onReplyClick = { commentSheetTarget = it },
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) }
                 )
             }
         }
 
-        if (showComposer) {
-            ModalBottomSheet(
-                onDismissRequest = { showComposer = false },
-                containerColor = Color(0xFF16181C)
+        // Smooth Rounded Comment Sheet with User Circle Avatar & XML GIF/Media Icons
+        if (commentSheetTarget != null) {
+            CommentBottomSheet(
+                targetPost = commentSheetTarget!!,
+                currentUser = currentUser,
+                existingReplies = repo.getRepliesForThread(commentSheetTarget!!.id),
+                onDismiss = { commentSheetTarget = null },
+                onSubmitComment = { commentText ->
+                    repo.publishThread(content = commentText, parentId = commentSheetTarget!!.id)
+                }
+            )
+        }
+
+        // New Root Thread Sheet
+        if (showNewThreadSheet) {
+            NewThreadBottomSheet(
+                currentUser = currentUser,
+                onDismiss = { showNewThreadSheet = false },
+                onPublish = { text ->
+                    repo.publishThread(content = text, parentId = null)
+                    showNewThreadSheet = false
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CommentBottomSheet(
+    targetPost: ThreadRowModel,
+    currentUser: ProfileRow,
+    existingReplies: List<ThreadRowModel>,
+    onDismiss: () -> Unit,
+    onSubmitComment: (String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var commentText by remember { mutableStateOf("") }
+    var selectedAttachmentTag by remember { mutableStateOf<String?>(null) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = Color(0xFF121316),
+        tonalElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            // Sheet Header
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Text(
+                    text = "Cancel",
+                    color = Color(0xFF71767B),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.clickable { onDismiss() }
+                )
+                Text(
+                    text = "Reply",
+                    color = Color.White,
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    text = "${existingReplies.size} replies",
+                    color = Color(0xFF71767B),
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF26292E))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Original Post Context with Thread Connector Line
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    CircleAvatar(initial = targetPost.author.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF1D9BF0))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .width(2.dp)
+                            .height(34.dp)
+                            .background(Color(0xFF2F3336))
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(targetPost.author.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                        if (targetPost.author.isVerified) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_verified),
+                                contentDescription = "Verified",
+                                tint = Color.Unspecified,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(targetPost.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = targetPost.content,
+                        color = Color(0xFFD1D5DB),
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 3
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Active User Comment Composer Row (Circle Profile Picture + Rounded Pill Composer + GIF/Media XML Icons)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                CircleAvatar(
+                    initial = currentUser.displayName.take(1),
+                    sizeDp = 36,
+                    bgColor = Color(0xFF2563EB)
+                )
+
                 Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                        .weight(1f)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Color(0xFF1C1E22))
+                        .border(1.dp, Color(0xFF2D3138), RoundedCornerShape(22.dp))
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "Cancel",
-                            color = Color(0xFF71767B),
-                            modifier = Modifier.clickable { showComposer = false }
-                        )
-                        Text(
-                            text = if (replyTarget != null) "Reply to @${replyTarget!!.author.username}" else "New thread",
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Button(
-                            onClick = {
-                                if (draftText.isNotBlank()) {
-                                    repo.publishThread(content = draftText, parentId = replyTarget?.id)
-                                    draftText = ""
-                                    replyTarget = null
-                                    showComposer = false
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color.White),
-                            shape = RoundedCornerShape(20.dp)
-                        ) {
-                            Text("Post", color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Replying to @${targetPost.author.username}",
+                        color = Color(0xFF71767B),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+
                     OutlinedTextField(
-                        value = draftText,
-                        onValueChange = { if (it.length <= 500) draftText = it },
+                        value = commentText,
+                        onValueChange = { if (it.length <= 500) commentText = it },
                         placeholder = {
-                            Text(
-                                text = if (replyTarget != null) "Reply to thread..." else "Start a thread...",
-                                color = Color(0xFF71767B)
-                            )
+                            Text("Add a comment...", color = Color(0xFF71767B), fontSize = 15.sp)
                         },
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedTextColor = Color.White,
                             unfocusedTextColor = Color.White,
                             focusedBorderColor = Color.Transparent,
-                            unfocusedBorderColor = Color.Transparent
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = Color.Transparent,
+                            unfocusedContainerColor = Color.Transparent
                         ),
-                        modifier = Modifier.fillMaxWidth().height(140.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 68.dp, max = 140.dp)
                     )
-                    Text(
-                        text = "${500 - draftText.length}",
-                        color = Color(0xFF71767B),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.align(Alignment.End)
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
+
+                    if (selectedAttachmentTag != null) {
+                        Box(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF262930))
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = selectedAttachmentTag!!,
+                                color = Color(0xFF38BDF8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+
+                    // Bottom Bar inside Rounded Composer: XML GIF & Media Icons + Post Pill Button
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_gif),
+                                contentDescription = "Attach GIF",
+                                tint = if (selectedAttachmentTag == "GIF Attached") Color(0xFF38BDF8) else Color(0xFF71767B),
+                                modifier = Modifier
+                                    .size(23.dp)
+                                    .clickable {
+                                        selectedAttachmentTag = if (selectedAttachmentTag == "GIF Attached") null else "GIF Attached"
+                                    }
+                            )
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_media),
+                                contentDescription = "Attach Photo",
+                                tint = if (selectedAttachmentTag == "Media Attached") Color(0xFF38BDF8) else Color(0xFF71767B),
+                                modifier = Modifier
+                                    .size(23.dp)
+                                    .clickable {
+                                        selectedAttachmentTag = if (selectedAttachmentTag == "Media Attached") null else "Media Attached"
+                                    }
+                            )
+                        }
+
+                        val canPost = commentText.isNotBlank() || selectedAttachmentTag != null
+                        Button(
+                            onClick = {
+                                if (canPost) {
+                                    val finalBody = buildString {
+                                        append(commentText.trim())
+                                        if (selectedAttachmentTag != null) {
+                                            if (isNotEmpty()) append(" ")
+                                            append("[${selectedAttachmentTag}]")
+                                        }
+                                    }
+                                    onSubmitComment(finalBody)
+                                    commentText = ""
+                                    selectedAttachmentTag = null
+                                    onDismiss()
+                                }
+                            },
+                            enabled = canPost,
+                            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color.White,
+                                disabledContainerColor = Color(0xFF2C2F36)
+                            ),
+                            shape = RoundedCornerShape(20.dp)
+                        ) {
+                            Text(
+                                text = "Post",
+                                color = if (canPost) Color.Black else Color(0xFF71767B),
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                        }
+                    }
                 }
             }
+
+            Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewThreadBottomSheet(
+    currentUser: ProfileRow,
+    onDismiss: () -> Unit,
+    onPublish: (String) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var draftText by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = Color(0xFF121316)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .imePadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Cancel", color = Color(0xFF71767B), modifier = Modifier.clickable { onDismiss() })
+                Text("New thread", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Button(
+                    onClick = { if (draftText.isNotBlank()) onPublish(draftText) },
+                    enabled = draftText.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color.White,
+                        disabledContainerColor = Color(0xFF2C2F36)
+                    ),
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text(
+                        text = "Post",
+                        color = if (draftText.isNotBlank()) Color.Black else Color(0xFF71767B),
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB))
+                OutlinedTextField(
+                    value = draftText,
+                    onValueChange = { if (it.length <= 500) draftText = it },
+                    placeholder = { Text("Start a thread...", color = Color(0xFF71767B)) },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color.Transparent,
+                        unfocusedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.weight(1f).height(130.dp)
+                )
+            }
+            Text(
+                text = "${500 - draftText.length}",
+                color = Color(0xFF71767B),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.align(Alignment.End).padding(bottom = 16.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color) {
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(CircleShape)
+            .background(bgColor),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = initial,
+            color = Color.White,
+            style = MaterialTheme.typography.titleMedium,
+            fontSize = (sizeDp * 0.42).sp
+        )
     }
 }
 
@@ -260,7 +537,7 @@ fun FeedScreen(
         "$rust • $cpp • $dbMode"
     }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
+        item(key = "engine_banner") {
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.labelMedium,
@@ -287,7 +564,10 @@ fun FeedScreen(
 fun SearchScreen(
     threads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
-    onOpenThread: (ThreadRowModel) -> Unit
+    onOpenThread: (ThreadRowModel) -> Unit,
+    onReplyClick: (ThreadRowModel) -> Unit,
+    onToggleLike: (String) -> Unit,
+    onToggleRepost: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(query, threads) {
@@ -304,7 +584,7 @@ fun SearchScreen(
             onValueChange = { query = it },
             placeholder = { Text("Search threads or people", color = Color(0xFF71767B)) },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedTextColor = Color.White,
                 unfocusedTextColor = Color.White,
@@ -317,7 +597,14 @@ fun SearchScreen(
         )
         LazyColumn(modifier = Modifier.fillMaxSize()) {
             items(filtered, key = { it.id }) { post ->
-                ThreadRow(post = post, hideLikeCounts = hideLikeCounts, onClick = { onOpenThread(post) })
+                ThreadRow(
+                    post = post,
+                    hideLikeCounts = hideLikeCounts,
+                    onClick = { onOpenThread(post) },
+                    onReply = { onReplyClick(post) },
+                    onToggleLike = { onToggleLike(post.id) },
+                    onToggleRepost = { onToggleRepost(post.id) }
+                )
                 HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
             }
         }
@@ -340,12 +627,7 @@ fun InboxScreen(items: List<NotificationRow>) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier.size(36.dp).clip(CircleShape).background(Color(0xFF2F3336)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(item.actor.displayName.take(1), color = Color.White, style = MaterialTheme.typography.titleMedium)
-                }
+                CircleAvatar(initial = item.actor.displayName.take(1), sizeDp = 38, bgColor = Color(0xFF2F3336))
                 Column(modifier = Modifier.weight(1f)) {
                     Row {
                         Text(item.actor.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
@@ -367,11 +649,12 @@ fun ProfileScreen(
     userThreads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
+    onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
-        item {
+        item(key = "profile_header") {
             Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -402,12 +685,7 @@ fun ProfileScreen(
                         }
                         Text("@${profile.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
                     }
-                    Box(
-                        modifier = Modifier.size(64.dp).clip(CircleShape).background(Color(0xFF1D9BF0)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(profile.displayName.take(1), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    }
+                    CircleAvatar(initial = profile.displayName.take(1), sizeDp = 64, bgColor = Color(0xFF1D9BF0))
                 }
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(profile.bio, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
@@ -425,6 +703,7 @@ fun ProfileScreen(
                 post = post,
                 hideLikeCounts = hideLikeCounts,
                 onClick = { onOpenThread(post) },
+                onReply = { onReplyClick(post) },
                 onToggleLike = { onToggleLike(post.id) },
                 onToggleRepost = { onToggleRepost(post.id) }
             )
@@ -462,7 +741,7 @@ fun ThreadDetailScreen(
         }
     ) { padding ->
         LazyColumn(modifier = Modifier.fillMaxSize().padding(padding)) {
-            item {
+            item(key = "root_${rootPost.id}") {
                 ThreadRow(
                     post = rootPost,
                     hideLikeCounts = hideLikeCounts,
@@ -476,6 +755,7 @@ fun ThreadDetailScreen(
                 ThreadRow(
                     post = reply,
                     hideLikeCounts = hideLikeCounts,
+                    onReply = onReplyClick,
                     onToggleLike = { onToggleLike(reply.id) },
                     onToggleRepost = { onToggleRepost(reply.id) }
                 )
@@ -575,22 +855,17 @@ fun ThreadRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onClick() }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onClick() }
             .padding(16.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF1D9BF0)),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(post.author.displayName.take(1), color = Color.White, style = MaterialTheme.typography.titleMedium)
-            }
+            CircleAvatar(initial = post.author.displayName.take(1), sizeDp = 40, bgColor = Color(0xFF1D9BF0))
             Spacer(modifier = Modifier.height(8.dp))
-            Box(modifier = Modifier.width(2.dp).height(36.dp).background(Color(0xFF2F3336)))
+            Box(modifier = Modifier.width(2.dp).height(38.dp).background(Color(0xFF2F3336)))
         }
 
         Column(modifier = Modifier.weight(1f)) {
@@ -611,33 +886,138 @@ fun ThreadRow(
                 Text(post.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(5.dp))
             Text(post.content, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+            // Larger Action Icons (21.dp) & Larger Counts (14.sp) + Animated Pop & Floating Hearts
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(26.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 ActionStat(
                     iconRes = R.drawable.ic_reply,
                     countText = post.repliesCount.toString(),
                     label = "Reply",
-                    tint = Color(0xFF71767B),
+                    tint = Color(0xFF8B9096),
                     onClick = onReply
                 )
                 ActionStat(
                     iconRes = R.drawable.ic_repost,
                     countText = post.repostsCount.toString(),
                     label = "Repost",
-                    tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF71767B),
+                    tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF8B9096),
                     onClick = onToggleRepost
                 )
-                ActionStat(
-                    iconRes = R.drawable.ic_like,
+                AnimatedHeartButton(
+                    isLiked = post.isLikedByMe,
                     countText = if (hideLikeCounts) "" else post.likesCount.toString(),
-                    label = "Like",
-                    tint = if (post.isLikedByMe) Color(0xFFF91880) else Color(0xFF71767B),
-                    onClick = onToggleLike
+                    onToggleLike = onToggleLike
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun AnimatedHeartButton(
+    isLiked: Boolean,
+    countText: String,
+    onToggleLike: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val heartScale = remember { Animatable(1f) }
+    val burstProgress = remember { Animatable(0f) }
+    var showFloatingHearts by remember { mutableStateOf(false) }
+
+    val activeTint = if (isLiked) Color(0xFFF91880) else Color(0xFF8B9096)
+    val outlinePainter = painterResource(id = R.drawable.ic_like)
+    val filledPainter = painterResource(id = R.drawable.ic_like_filled)
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) {
+            val nextLiked = !isLiked
+            onToggleLike()
+            scope.launch {
+                heartScale.snapTo(0.75f)
+                heartScale.animateTo(
+                    targetValue = 1.42f,
+                    animationSpec = tween(durationMillis = 130, easing = FastOutSlowInEasing)
+                )
+                heartScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium)
+                )
+            }
+            if (nextLiked) {
+                scope.launch {
+                    showFloatingHearts = true
+                    burstProgress.snapTo(0f)
+                    burstProgress.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 620, easing = FastOutSlowInEasing)
+                    )
+                    showFloatingHearts = false
+                }
+            }
+        }
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            // 4 Floating Small XML Hearts Rising & Fading via GPU graphicsLayer (Zero Frame Drop)
+            if (showFloatingHearts) {
+                val p = burstProgress.value
+                val alphaVal = (1f - p).coerceIn(0f, 1f)
+                val particles = listOf(
+                    Triple(-14f, -34f, 0.55f),
+                    Triple(13f, -38f, 0.50f),
+                    Triple(-7f, -46f, 0.42f),
+                    Triple(8f, -28f, 0.45f)
+                )
+                particles.forEach { (dx, dy, scaleFactor) ->
+                    Icon(
+                        painter = filledPainter,
+                        contentDescription = null,
+                        tint = Color(0xFFF91880),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer {
+                                translationX = dx * p * density
+                                translationY = dy * p * density
+                                scaleX = scaleFactor * (1f + 0.25f * p)
+                                scaleY = scaleFactor * (1f + 0.25f * p)
+                                alpha = alphaVal
+                            }
+                    )
+                }
+            }
+
+            // Main Heart Icon with Pop Scale + Solid Red Fill
+            Icon(
+                painter = if (isLiked) filledPainter else outlinePainter,
+                contentDescription = "Like",
+                tint = if (isLiked) Color(0xFFF91880) else activeTint,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        scaleX = heartScale.value
+                        scaleY = heartScale.value
+                    }
+            )
+        }
+
+        if (countText.isNotEmpty()) {
+            Text(
+                text = countText,
+                color = activeTint,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelMedium
+            )
         }
     }
 }
@@ -652,17 +1032,26 @@ fun ActionStat(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.clickable { onClick() }
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        modifier = Modifier.clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null
+        ) { onClick() }
     ) {
         Icon(
             painter = painterResource(id = iconRes),
             contentDescription = label,
             tint = tint,
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(21.dp)
         )
         if (countText.isNotEmpty()) {
-            Text(text = countText, color = tint, fontSize = 13.sp, style = MaterialTheme.typography.labelMedium)
+            Text(
+                text = countText,
+                color = tint,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.labelMedium
+            )
         }
     }
 }
