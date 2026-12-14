@@ -44,6 +44,7 @@ fun OtherUserProfileScreen(
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
+    onVotePoll: (String, String) -> Unit = { _, _ -> },
     onBack: () -> Unit
 ) {
     var showBlockDialog by remember { mutableStateOf(false) }
@@ -149,7 +150,8 @@ fun OtherUserProfileScreen(
                         onUserClick = { onOpenUser(post.authorId) },
                         onReply = { onReplyClick(post) },
                         onToggleLike = { onToggleLike(post.id) },
-                        onToggleRepost = { onToggleRepost(post.id) }
+                        onToggleRepost = { onToggleRepost(post.id) },
+                        onVotePoll = { oid -> onVotePoll(post.id, oid) }
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
                 }
@@ -188,7 +190,8 @@ fun FullThreadConversationScreen(
     onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
-    onToggleRepost: (String) -> Unit
+    onToggleRepost: (String) -> Unit,
+    onVotePoll: (String, String) -> Unit = { _, _ -> }
 ) {
     val directReplies = remember(allThreads.size, rootPost.id) {
         allThreads.filter { it.parentId == rootPost.id }
@@ -247,7 +250,8 @@ fun FullThreadConversationScreen(
                     onUserClick = { onOpenUser(rootPost.authorId) },
                     onReply = { onReplyClick(rootPost) },
                     onToggleLike = { onToggleLike(rootPost.id) },
-                    onToggleRepost = { onToggleRepost(rootPost.id) }
+                    onToggleRepost = { onToggleRepost(rootPost.id) },
+                    onVotePoll = { oid -> onVotePoll(rootPost.id, oid) }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
                 Text(

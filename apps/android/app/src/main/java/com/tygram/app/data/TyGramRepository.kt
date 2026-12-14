@@ -29,6 +29,31 @@ class TyGramRepository {
 
     val threads = mutableStateListOf(
         ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000000",
+            authorId = "00000000-0000-0000-0000-000000000002",
+            content = "Which native engine powers your favorite feature in TyGram?",
+            repliesCount = 14,
+            repostsCount = 29,
+            likesCount = 412,
+            timeAgo = "Just now",
+            author = ProfileRow(
+                id = "00000000-0000-0000-0000-000000000002",
+                username = "tygram",
+                displayName = "TyGram Official",
+                isVerified = true
+            ),
+            poll = ThreadPoll(
+                question = "Which native engine powers your favorite feature in TyGram?",
+                options = listOf(
+                    PollOption("opt_1", "Kotlin + Jetpack Compose 120fps UI", 148),
+                    PollOption("opt_2", "Rust Core Feed Ranker & C-FFI", 112),
+                    PollOption("opt_3", "C++17 NDK Media Processor", 64),
+                    PollOption("opt_4", "TypeScript + Python AI Pipeline", 45)
+                ),
+                isMultipleChoice = false
+            )
+        ),
+        ThreadRowModel(
             id = "10000000-0000-0000-0000-000000000001",
             authorId = "00000000-0000-0000-0000-000000000002",
             content = "Welcome to TyGram — built on Kotlin, Rust, and C++ for zero-lag threads.",
@@ -224,5 +249,77 @@ class TyGramRepository {
             val ageMins = if (post.timeAgo == "now") 1L else post.timeAgo.filter { it.isDigit() }.toLongOrNull() ?: 10L
             NativeBridge.safeRankScore(post.likesCount, post.repliesCount, post.repostsCount, ageMins, post.author.isVerified)
         }
+    }
+
+    fun publishPollThread(
+        caption: String,
+        question: String,
+        optionLabels: List<String>,
+        isMultipleChoice: Boolean,
+        isQuiz: Boolean,
+        correctIndex: Int?
+    ) {
+        val cleanOptions = optionLabels.map { it.trim() }.filter { it.isNotEmpty() }
+        if (question.isBlank() || cleanOptions.size < 2) return
+
+        val baseId = System.currentTimeMillis()
+        val poll = ThreadPoll(
+            question = question.trim(),
+            options = cleanOptions.mapIndexed { idx, label ->
+                PollOption(id = "${baseId}_opt_$idx", label = label, votesCount = 0)
+            },
+            isMultipleChoice = isMultipleChoice,
+            isQuiz = isQuiz,
+            correctOptionIndex = if (isQuiz) correctIndex else null
+        )
+
+        val newThread = ThreadRowModel(
+            id = baseId.toString(),
+            authorId = currentUser.value.id,
+            content = caption.trim().ifBlank { question.trim() },
+            timeAgo = "now",
+            author = currentUser.value,
+            poll = poll
+        )
+        threads.add(0, newThread)
+        currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
+    }
+
+    fun voteOnPoll(threadId: String, optionId: String) {
+        val idx = threads.indexOfFirst { it.id == threadId }
+        if (idx == -1) return
+        val thread = threads[idx]
+        val poll = thread.poll ?: return
+
+        // Quiz answers lock after first selection
+        if (poll.isQuiz && poll.hasVoted) return
+
+        val updatedSelected: Set<String>
+        val updatedOptions: List<PollOption>
+
+        if (poll.isMultipleChoice) {
+            val alreadyPicked = optionId in poll.selectedOptionIds
+            updatedSelected = if (alreadyPicked) poll.selectedOptionIds - optionId else poll.selectedOptionIds + optionId
+            updatedOptions = poll.options.map { opt ->
+                if (opt.id == optionId) {
+                    opt.copy(votesCount = if (alreadyPicked) (opt.votesCount - 1).coerceAtLeast(0) else opt.votesCount + 1)
+                } else opt
+            }
+        } else {
+            val prevSelectedId = poll.selectedOptionIds.firstOrNull()
+            if (prevSelectedId == optionId) return
+            updatedSelected = setOf(optionId)
+            updatedOptions = poll.options.map { opt ->
+                when (opt.id) {
+                    optionId -> opt.copy(votesCount = opt.votesCount + 1)
+                    prevSelectedId -> opt.copy(votesCount = (opt.votesCount - 1).coerceAtLeast(0))
+                    else -> opt
+                }
+            }
+        }
+
+        threads[idx] = thread.copy(
+            poll = poll.copy(options = updatedOptions, selectedOptionIds = updatedSelected)
+        )
     }
 }

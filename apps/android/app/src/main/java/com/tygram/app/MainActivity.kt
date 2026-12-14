@@ -143,6 +143,7 @@ fun TyGramMainApp() {
                                 onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
+                                onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) },
                                 onBack = { popRoute() }
                             )
                         }
@@ -214,6 +215,10 @@ fun TyGramMainApp() {
                 onDismiss = { showNewThreadSheet = false },
                 onPublish = { text ->
                     repo.publishThread(content = text, parentId = null)
+                    showNewThreadSheet = false
+                },
+                onPublishPoll = { caption, q, opts, multi, quiz, correctIdx ->
+                    repo.publishPollThread(caption, q, opts, multi, quiz, correctIdx)
                     showNewThreadSheet = false
                 }
             )
@@ -307,7 +312,8 @@ fun MainTabsScaffold(
                     onOpenUser = onOpenUser,
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
-                    onToggleRepost = { repo.toggleRepost(it) }
+                    onToggleRepost = { repo.toggleRepost(it) },
+                    onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
                 1 -> SearchScreen(
                     threads = repo.getVisibleRootThreads(),
@@ -316,7 +322,8 @@ fun MainTabsScaffold(
                     onOpenUser = onOpenUser,
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
-                    onToggleRepost = { repo.toggleRepost(it) }
+                    onToggleRepost = { repo.toggleRepost(it) },
+                    onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
                 3 -> InboxScreen(
                     items = repo.notifications,
@@ -334,7 +341,8 @@ fun MainTabsScaffold(
                     onOpenUser = onOpenUser,
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
-                    onToggleRepost = { repo.toggleRepost(it) }
+                    onToggleRepost = { repo.toggleRepost(it) },
+                    onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
             }
         }
@@ -504,10 +512,24 @@ fun CommentBottomSheet(
 fun NewThreadBottomSheet(
     currentUser: ProfileRow,
     onDismiss: () -> Unit,
-    onPublish: (String) -> Unit
+    onPublish: (String) -> Unit,
+    onPublishPoll: (String, String, List<String>, Boolean, Boolean, Int?) -> Unit = { _, _, _, _, _, _ -> }
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draftText by remember { mutableStateOf("") }
+    var isPollMode by remember { mutableStateOf(false) }
+    var pollQuestion by remember { mutableStateOf("") }
+    val pollOptions = remember { mutableStateListOf("", "") }
+    var isMultipleChoice by remember { mutableStateOf(false) }
+    var isQuizMode by remember { mutableStateOf(false) }
+    var correctOptionIdx by remember { mutableIntStateOf(0) }
+
+    val validOptions = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }
+    val canPublish = if (isPollMode) {
+        (pollQuestion.isNotBlank() || draftText.isNotBlank()) && validOptions.size >= 2
+    } else {
+        draftText.isNotBlank()
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -522,38 +544,176 @@ fun NewThreadBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("Cancel", color = Color(0xFF71767B), modifier = Modifier.clickable { onDismiss() })
-                Text("New thread", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                Text(if (isPollMode) "New poll" else "New thread", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 Button(
-                    onClick = { if (draftText.isNotBlank()) onPublish(draftText) },
-                    enabled = draftText.isNotBlank(),
+                    onClick = {
+                        if (isPollMode && canPublish) {
+                            val finalQuestion = pollQuestion.trim().ifBlank { draftText.trim() }
+                            onPublishPoll(draftText, finalQuestion, validOptions, isMultipleChoice, isQuizMode, correctOptionIdx)
+                        } else if (draftText.isNotBlank()) {
+                            onPublish(draftText)
+                        }
+                    },
+                    enabled = canPublish,
                     colors = ButtonDefaults.buttonColors(containerColor = Color.White, disabledContainerColor = Color(0xFF2C2F36)),
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    Text("Post", color = if (draftText.isNotBlank()) Color.Black else Color(0xFF71767B), fontWeight = FontWeight.Bold)
+                    Text("Post", color = if (canPublish) Color.Black else Color(0xFF71767B), fontWeight = FontWeight.Bold)
                 }
             }
+
             Spacer(modifier = Modifier.height(14.dp))
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF2563EB), avatarUrl = currentUser.avatarUrl)
-                OutlinedTextField(
-                    value = draftText,
-                    onValueChange = { if (it.length <= 500) draftText = it },
-                    placeholder = { Text("Start a thread...", color = Color(0xFF71767B)) },
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color.Transparent,
-                        unfocusedBorderColor = Color.Transparent
-                    ),
-                    modifier = Modifier.weight(1f).height(130.dp)
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedTextField(
+                        value = draftText,
+                        onValueChange = { if (it.length <= 500) draftText = it },
+                        placeholder = {
+                            Text(
+                                text = if (isPollMode) "Add context or poll question..." else "Start a thread...",
+                                color = Color(0xFF71767B)
+                            )
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color.Transparent,
+                            unfocusedBorderColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp, max = 120.dp)
+                    )
+
+                    if (isPollMode) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Color(0xFF1A1D23))
+                                .border(1.dp, Color(0xFF2B303A), RoundedCornerShape(16.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = pollQuestion,
+                                onValueChange = { if (it.length <= 200) pollQuestion = it },
+                                placeholder = { Text("Ask a question...", color = Color(0xFF71767B), fontSize = 14.sp) },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color.White,
+                                    unfocusedTextColor = Color.White,
+                                    focusedContainerColor = Color(0xFF121418),
+                                    unfocusedContainerColor = Color(0xFF121418),
+                                    focusedBorderColor = Color(0xFF38BDF8),
+                                    unfocusedBorderColor = Color(0xFF2B303A)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+
+                            pollOptions.forEachIndexed { idx, optVal ->
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    if (isQuizMode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(if (correctOptionIdx == idx) Color(0xFF00BA7C) else Color(0xFF262A32))
+                                                .clickable { correctOptionIdx = idx },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text("✓", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = optVal,
+                                        onValueChange = { if (it.length <= 100) pollOptions[idx] = it },
+                                        placeholder = { Text("Option ${idx + 1}", color = Color(0xFF71767B), fontSize = 13.sp) },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = OutlinedTextFieldDefaults.colors(
+                                            focusedTextColor = Color.White,
+                                            unfocusedTextColor = Color.White,
+                                            focusedContainerColor = Color(0xFF121418),
+                                            unfocusedContainerColor = Color(0xFF121418),
+                                            focusedBorderColor = Color(0xFF4B5563),
+                                            unfocusedBorderColor = Color(0xFF2B303A)
+                                        ),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            if (pollOptions.size < 4) {
+                                Text(
+                                    text = "+ Add option",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.clickable { pollOptions.add("") }.padding(vertical = 2.dp)
+                                )
+                            }
+
+                            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2B303A))
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilterChip(
+                                    selected = isMultipleChoice,
+                                    onClick = {
+                                        isMultipleChoice = !isMultipleChoice
+                                        if (isMultipleChoice) isQuizMode = false
+                                    },
+                                    label = { Text("Multiple answers", fontSize = 12.sp) }
+                                )
+                                FilterChip(
+                                    selected = isQuizMode,
+                                    onClick = {
+                                        isQuizMode = !isQuizMode
+                                        if (isQuizMode) isMultipleChoice = false
+                                    },
+                                    label = { Text("Quiz mode", fontSize = 12.sp) }
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Attachment Toolbar with XML Poll Toggle Icon
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_poll),
+                                contentDescription = "Create Poll",
+                                tint = if (isPollMode) Color(0xFF38BDF8) else Color(0xFF71767B),
+                                modifier = Modifier.size(23.dp).clickable { isPollMode = !isPollMode }
+                            )
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_gif),
+                                contentDescription = "Attach GIF",
+                                tint = Color(0xFF71767B),
+                                modifier = Modifier.size(23.dp)
+                            )
+                            Icon(
+                                painter = painterResource(id = R.drawable.ic_media),
+                                contentDescription = "Attach Photo",
+                                tint = Color(0xFF71767B),
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+                        Text("${500 - draftText.length}", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
             }
-            Text(
-                text = "${500 - draftText.length}",
-                color = Color(0xFF71767B),
-                style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.align(Alignment.End).padding(bottom = 16.dp)
-            )
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
@@ -595,7 +755,8 @@ fun FeedScreen(
     onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
-    onToggleRepost: (String) -> Unit
+    onToggleRepost: (String) -> Unit,
+    onVotePoll: (String, String) -> Unit = { _, _ -> }
 ) {
     val statusText = remember {
         val rust = runCatching { NativeBridge.getRustEngineStatus() }.getOrDefault("Rust Core Ready")
@@ -621,7 +782,8 @@ fun FeedScreen(
                 onUserClick = { onOpenUser(post.authorId) },
                 onReply = { onReplyClick(post) },
                 onToggleLike = { onToggleLike(post.id) },
-                onToggleRepost = { onToggleRepost(post.id) }
+                onToggleRepost = { onToggleRepost(post.id) },
+                onVotePoll = { oid -> onVotePoll(post.id, oid) }
             )
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
@@ -636,7 +798,8 @@ fun SearchScreen(
     onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
-    onToggleRepost: (String) -> Unit
+    onToggleRepost: (String) -> Unit,
+    onVotePoll: (String, String) -> Unit = { _, _ -> }
 ) {
     var query by remember { mutableStateOf("") }
     val filtered = remember(query, threads) {
@@ -742,7 +905,8 @@ fun ProfileScreen(
     onOpenUser: (String) -> Unit,
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
-    onToggleRepost: (String) -> Unit
+    onToggleRepost: (String) -> Unit,
+    onVotePoll: (String, String) -> Unit = { _, _ -> }
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "profile_header") {
@@ -797,7 +961,8 @@ fun ProfileScreen(
                 onUserClick = { onOpenUser(post.authorId) },
                 onReply = { onReplyClick(post) },
                 onToggleLike = { onToggleLike(post.id) },
-                onToggleRepost = { onToggleRepost(post.id) }
+                onToggleRepost = { onToggleRepost(post.id) },
+                onVotePoll = { oid -> onVotePoll(post.id, oid) }
             )
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
@@ -812,7 +977,8 @@ fun ThreadRow(
     onUserClick: () -> Unit = {},
     onReply: () -> Unit = {},
     onToggleLike: () -> Unit = {},
-    onToggleRepost: () -> Unit = {}
+    onToggleRepost: () -> Unit = {},
+    onVotePoll: (String) -> Unit = {}
 ) {
     Row(
         modifier = Modifier
@@ -852,6 +1018,9 @@ fun ThreadRow(
 
             Spacer(modifier = Modifier.height(5.dp))
             Text(post.content, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
+            if (post.poll != null) {
+                AnimatedThreadPollCard(poll = post.poll, onVoteOption = onVotePoll)
+            }
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {

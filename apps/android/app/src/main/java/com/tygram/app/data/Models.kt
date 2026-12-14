@@ -43,7 +43,8 @@ data class ThreadRowModel(
     // Joined profile & viewer state
     val author: ProfileRow,
     val isLikedByMe: Boolean = false,
-    val isRepostedByMe: Boolean = false
+    val isRepostedByMe: Boolean = false,
+    val poll: ThreadPoll? = null
 )
 
 data class NotificationRow(
@@ -56,3 +57,24 @@ data class NotificationRow(
     val isRead: Boolean = false,
     val timeAgo: String = "now"
 )
+
+data class PollOption(
+    val id: String,
+    val label: String,
+    val votesCount: Int = 0
+)
+
+data class ThreadPoll(
+    val question: String,
+    val options: List<PollOption>,
+    val isMultipleChoice: Boolean = false,
+    val isQuiz: Boolean = false,
+    val correctOptionIndex: Int? = null,
+    val selectedOptionIds: Set<String> = emptySet()
+) {
+    val totalVotes: Int
+        get() = options.sumOf { it.votesCount }
+
+    val hasVoted: Boolean
+        get() = selectedOptionIds.isNotEmpty()
+}
