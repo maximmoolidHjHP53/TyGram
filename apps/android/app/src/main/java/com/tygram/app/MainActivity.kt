@@ -6,15 +6,18 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -24,10 +27,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.tygram.app.data.*
 import com.tygram.app.ui.theme.TyGramTypography
 import kotlinx.coroutines.launch
@@ -46,11 +52,12 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TyGramMainApp() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val repo = remember { TyGramRepository() }
     val currentUser by repo.currentUser
     val userSettings by repo.settings
 
-    // Navigation Back-Stack + Direction Flag for Smooth Left/Right Slide
     val routeStack = remember { mutableStateListOf<AppRoute>(AppRoute.MainTabs) }
     var isNavigatingBack by remember { mutableStateOf(false) }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -58,6 +65,11 @@ fun TyGramMainApp() {
     var showEditProfile by remember { mutableStateOf(false) }
     var showNewThreadSheet by remember { mutableStateOf(false) }
     var commentSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
+
+    // 0% -> 100% Real-Time Posting Progress State
+    var isPostingBannerVisible by remember { mutableStateOf(false) }
+    var postingProgress by remember { mutableFloatStateOf(0f) }
+    val homeListState = rememberLazyListState()
 
     val currentRoute = routeStack.last()
 
@@ -75,22 +87,21 @@ fun TyGramMainApp() {
         }
     }
 
-    // Intercept Android hardware/gesture Back button so it pops the exact previous screen
-    BackHandler(enabled = routeStack.size > 1) {
-        popRoute()
-    }
+    BackHandler(enabled = routeStack.size > 1) { popRoute() }
 
     val topDetailRoute = routeStack.lastOrNull { it !is AppRoute.MainTabs }
     var lastRenderedDetail by remember { mutableStateOf<AppRoute?>(null) }
     if (topDetailRoute != null) lastRenderedDetail = topDetailRoute
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
-        // Keep MainTabs permanently mounted so switching back has ZERO recomposition delay
         MainTabsScaffold(
             repo = repo,
             currentUser = currentUser,
             userSettings = userSettings,
             selectedTab = selectedTab,
+            homeListState = homeListState,
+            isPostingBannerVisible = isPostingBannerVisible,
+            postingProgress = postingProgress,
             onSelectTab = { selectedTab = it },
             onOpenSettings = { pushRoute(AppRoute.Settings) },
             onOpenEditProfile = { showEditProfile = true },
@@ -100,7 +111,6 @@ fun TyGramMainApp() {
             onReplyClick = { commentSheetTarget = it }
         )
 
-        // GPU-accelerated Left/Right Slide Overlay for Detail Screens
         AnimatedVisibility(
             visible = topDetailRoute != null,
             enter = slideInHorizontally(animationSpec = tween(210, easing = FastOutSlowInEasing)) { it },
@@ -122,7 +132,8 @@ fun TyGramMainApp() {
                                 onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
                                 onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
-                                onToggleRepost = { repo.toggleRepost(it) }
+                                onToggleRepost = { repo.toggleRepost(it) },
+                                onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                             )
                         }
                     }
@@ -177,23 +188,25 @@ fun TyGramMainApp() {
                             onBack = { popRoute() }
                         )
                     }
-                    is AppRoute.Security -> {
-                        SecurityInfoScreen(profile = currentUser, onBack = { popRoute() })
-                    }
+                    is AppRoute.Security -> SecurityInfoScreen(profile = currentUser, onBack = { popRoute() })
                     else -> {}
                 }
             }
         }
 
-        // Global Bottom Sheets (Work seamlessly on top of any screen in the stack)
+        // Comment Sheet with GIPHY Selector ONLY for Comments
         if (commentSheetTarget != null) {
             CommentBottomSheet(
                 targetPost = commentSheetTarget!!,
                 currentUser = currentUser,
                 existingReplies = repo.getRepliesForThread(commentSheetTarget!!.id),
                 onDismiss = { commentSheetTarget = null },
-                onSubmitComment = { commentText ->
-                    repo.publishThread(content = commentText, parentId = commentSheetTarget!!.id)
+                onSubmitComment = { commentText, selectedGifUrl ->
+                    repo.publishCommentWithGif(
+                        content = commentText,
+                        parentId = commentSheetTarget!!.id,
+                        gifUrl = selectedGifUrl
+                    )
                 }
             )
         }
@@ -209,17 +222,37 @@ fun TyGramMainApp() {
             )
         }
 
+        // New Thread Sheet with 10-Photo Picker & Animated Poll Builder -> Real-Time Home Feed Banner (0% -> 100%)
         if (showNewThreadSheet) {
             NewThreadBottomSheet(
                 currentUser = currentUser,
                 onDismiss = { showNewThreadSheet = false },
-                onPublish = { text ->
-                    repo.publishThread(content = text, parentId = null)
+                onPublishWithMedia = { text, photoUris ->
                     showNewThreadSheet = false
+                    selectedTab = 0
+                    scope.launch {
+                        isPostingBannerVisible = true
+                        postingProgress = 0f
+                        repo.publishThreadWithMedia(context, text, photoUris) { pct ->
+                            postingProgress = pct
+                        }
+                        homeListState.animateScrollToItem(0)
+                        isPostingBannerVisible = false
+                    }
                 },
                 onPublishPoll = { caption, q, opts, multi, quiz, correctIdx ->
-                    repo.publishPollThread(caption, q, opts, multi, quiz, correctIdx)
                     showNewThreadSheet = false
+                    selectedTab = 0
+                    scope.launch {
+                        isPostingBannerVisible = true
+                        postingProgress = 0.45f
+                        kotlinx.coroutines.delay(140)
+                        postingProgress = 1.0f
+                        repo.publishPollThread(caption, q, opts, multi, quiz, correctIdx)
+                        kotlinx.coroutines.delay(120)
+                        homeListState.animateScrollToItem(0)
+                        isPostingBannerVisible = false
+                    }
                 }
             )
         }
@@ -233,6 +266,9 @@ fun MainTabsScaffold(
     currentUser: ProfileRow,
     userSettings: UserSettingsRow,
     selectedTab: Int,
+    homeListState: LazyListState,
+    isPostingBannerVisible: Boolean,
+    postingProgress: Float,
     onSelectTab: (Int) -> Unit,
     onOpenSettings: () -> Unit,
     onOpenEditProfile: () -> Unit,
@@ -244,35 +280,78 @@ fun MainTabsScaffold(
     Scaffold(
         containerColor = Color(0xFF000000),
         topBar = {
-            CenterAlignedTopAppBar(
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = Color(0xFF000000),
-                    titleContentColor = Color.White
-                ),
-                title = {
-                    Text(
-                        text = when (selectedTab) {
-                            0 -> "TyGram"
-                            1 -> "Search"
-                            3 -> "Inbox"
-                            4 -> "Profile"
-                            else -> "TyGram"
-                        },
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                },
-                actions = {
-                    if (selectedTab == 4) {
-                        IconButton(onClick = onOpenSettings) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_settings),
-                                contentDescription = "Settings",
-                                tint = Color.White
-                            )
+            Column {
+                CenterAlignedTopAppBar(
+                    colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
+                        containerColor = Color(0xFF000000),
+                        titleContentColor = Color.White
+                    ),
+                    title = {
+                        Text(
+                            text = when (selectedTab) {
+                                0 -> "TyGram"
+                                1 -> "Search"
+                                3 -> "Inbox"
+                                4 -> "Profile"
+                                else -> "TyGram"
+                            },
+                            style = MaterialTheme.typography.titleLarge
+                        )
+                    },
+                    actions = {
+                        if (selectedTab == 4) {
+                            IconButton(onClick = onOpenSettings) {
+                                Icon(painter = painterResource(id = R.drawable.ic_settings), contentDescription = "Settings", tint = Color.White)
+                            }
                         }
                     }
+                )
+
+                // Smooth 0% -> 100% Real-Time Posting Progress Banner
+                AnimatedVisibility(
+                    visible = isPostingBannerVisible,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
+                ) {
+                    val smoothProgress by animateFloatAsState(
+                        targetValue = postingProgress,
+                        animationSpec = tween(180, easing = FastOutSlowInEasing),
+                        label = "post_progress"
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF121418))
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (smoothProgress < 0.99f) "Caching media locally & publishing thread..." else "Posted to Home!",
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "${(smoothProgress * 100).toInt()}%",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            progress = { smoothProgress },
+                            color = Color(0xFF1D9BF0),
+                            trackColor = Color(0xFF262A32),
+                            modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp))
+                        )
+                    }
                 }
-            )
+            }
         },
         bottomBar = {
             NavigationBar(containerColor = Color(0xFF000000), tonalElevation = 0.dp) {
@@ -286,9 +365,7 @@ fun MainTabsScaffold(
                 navItems.forEach { (index, iconRes) ->
                     NavigationBarItem(
                         selected = selectedTab == index,
-                        onClick = {
-                            if (index == 2) onOpenNewThread() else onSelectTab(index)
-                        },
+                        onClick = { if (index == 2) onOpenNewThread() else onSelectTab(index) },
                         icon = {
                             Icon(
                                 painter = painterResource(id = iconRes),
@@ -307,6 +384,7 @@ fun MainTabsScaffold(
             when (selectedTab) {
                 0 -> FeedScreen(
                     threads = repo.getVisibleRootThreads(),
+                    listState = homeListState,
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = onOpenThread,
                     onOpenUser = onOpenUser,
@@ -328,9 +406,7 @@ fun MainTabsScaffold(
                 3 -> InboxScreen(
                     items = repo.notifications,
                     onOpenUser = onOpenUser,
-                    onOpenThreadId = { tid ->
-                        repo.threads.find { it.id == tid }?.let { onOpenThread(it) }
-                    }
+                    onOpenThreadId = { tid -> repo.threads.find { it.id == tid }?.let { onOpenThread(it) } }
                 )
                 4 -> ProfileScreen(
                     profile = currentUser,
@@ -356,11 +432,13 @@ fun CommentBottomSheet(
     currentUser: ProfileRow,
     existingReplies: List<ThreadRowModel>,
     onDismiss: () -> Unit,
-    onSubmitComment: (String) -> Unit
+    onSubmitComment: (String, String?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val gifLoader = rememberGifImageLoader()
     var commentText by remember { mutableStateOf("") }
-    var selectedAttachmentTag by remember { mutableStateOf<String?>(null) }
+    var selectedGifUrl by remember { mutableStateOf<String?>(null) }
+    var showGiphySheet by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -385,7 +463,7 @@ fun CommentBottomSheet(
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    CircleAvatar(initial = targetPost.author.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF1D9BF0))
+                    CircleAvatar(initial = targetPost.author.displayName.take(1), sizeDp = 36, bgColor = Color(0xFF1D9BF0), avatarUrl = targetPost.author.avatarUrl)
                     Spacer(modifier = Modifier.height(6.dp))
                     Box(modifier = Modifier.width(2.dp).height(34.dp).background(Color(0xFF2F3336)))
                 }
@@ -436,18 +514,36 @@ fun CommentBottomSheet(
                             focusedContainerColor = Color.Transparent,
                             unfocusedContainerColor = Color.Transparent
                         ),
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp, max = 140.dp)
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 130.dp)
                     )
 
-                    if (selectedAttachmentTag != null) {
+                    if (selectedGifUrl != null) {
                         Box(
                             modifier = Modifier
                                 .padding(bottom = 8.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF262930))
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(Color(0xFF121418))
                         ) {
-                            Text(selectedAttachmentTag!!, color = Color(0xFF38BDF8), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            AsyncImage(
+                                model = selectedGifUrl,
+                                imageLoader = gifLoader,
+                                contentDescription = "Selected GIF",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxWidth().height(130.dp)
+                            )
+                            Text(
+                                text = "Remove GIF",
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(6.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color(0xAA000000))
+                                    .clickable { selectedGifUrl = null }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
 
@@ -456,39 +552,21 @@ fun CommentBottomSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_gif),
-                                contentDescription = "Attach GIF",
-                                tint = if (selectedAttachmentTag == "GIF Attached") Color(0xFF38BDF8) else Color(0xFF71767B),
-                                modifier = Modifier.size(23.dp).clickable {
-                                    selectedAttachmentTag = if (selectedAttachmentTag == "GIF Attached") null else "GIF Attached"
-                                }
-                            )
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_media),
-                                contentDescription = "Attach Photo",
-                                tint = if (selectedAttachmentTag == "Media Attached") Color(0xFF38BDF8) else Color(0xFF71767B),
-                                modifier = Modifier.size(23.dp).clickable {
-                                    selectedAttachmentTag = if (selectedAttachmentTag == "Media Attached") null else "Media Attached"
-                                }
-                            )
-                        }
+                        // GIPHY Icon ONLY for Comments
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_gif),
+                            contentDescription = "Select GIPHY GIF",
+                            tint = if (selectedGifUrl != null) Color(0xFF38BDF8) else Color(0xFF71767B),
+                            modifier = Modifier.size(24.dp).clickable { showGiphySheet = true }
+                        )
 
-                        val canPost = commentText.isNotBlank() || selectedAttachmentTag != null
+                        val canPost = commentText.isNotBlank() || selectedGifUrl != null
                         Button(
                             onClick = {
                                 if (canPost) {
-                                    val finalBody = buildString {
-                                        append(commentText.trim())
-                                        if (selectedAttachmentTag != null) {
-                                            if (isNotEmpty()) append(" ")
-                                            append("[${selectedAttachmentTag}]")
-                                        }
-                                    }
-                                    onSubmitComment(finalBody)
+                                    onSubmitComment(commentText, selectedGifUrl)
                                     commentText = ""
-                                    selectedAttachmentTag = null
+                                    selectedGifUrl = null
                                     onDismiss()
                                 }
                             },
@@ -504,6 +582,13 @@ fun CommentBottomSheet(
             }
             Spacer(modifier = Modifier.height(20.dp))
         }
+
+        if (showGiphySheet) {
+            GiphyCommentPickerSheet(
+                onDismiss = { showGiphySheet = false },
+                onGifSelected = { gifUrl -> selectedGifUrl = gifUrl }
+            )
+        }
     }
 }
 
@@ -512,8 +597,8 @@ fun CommentBottomSheet(
 fun NewThreadBottomSheet(
     currentUser: ProfileRow,
     onDismiss: () -> Unit,
-    onPublish: (String) -> Unit,
-    onPublishPoll: (String, String, List<String>, Boolean, Boolean, Int?) -> Unit = { _, _, _, _, _, _ -> }
+    onPublishWithMedia: (String, List<String>) -> Unit,
+    onPublishPoll: (String, String, List<String>, Boolean, Boolean, Int?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var draftText by remember { mutableStateOf("") }
@@ -524,11 +609,15 @@ fun NewThreadBottomSheet(
     var isQuizMode by remember { mutableStateOf(false) }
     var correctOptionIdx by remember { mutableIntStateOf(0) }
 
+    // 10-Photo Limit Selection State (ONLY for Posts)
+    val selectedPhotos = remember { mutableStateListOf<String>() }
+    var showPostPhotoPicker by remember { mutableStateOf(false) }
+
     val validOptions = pollOptions.map { it.trim() }.filter { it.isNotEmpty() }
     val canPublish = if (isPollMode) {
         (pollQuestion.isNotBlank() || draftText.isNotBlank()) && validOptions.size >= 2
     } else {
-        draftText.isNotBlank()
+        draftText.isNotBlank() || selectedPhotos.isNotEmpty()
     }
 
     ModalBottomSheet(
@@ -550,8 +639,8 @@ fun NewThreadBottomSheet(
                         if (isPollMode && canPublish) {
                             val finalQuestion = pollQuestion.trim().ifBlank { draftText.trim() }
                             onPublishPoll(draftText, finalQuestion, validOptions, isMultipleChoice, isQuizMode, correctOptionIdx)
-                        } else if (draftText.isNotBlank()) {
-                            onPublish(draftText)
+                        } else if (canPublish) {
+                            onPublishWithMedia(draftText, selectedPhotos.toList())
                         }
                     },
                     enabled = canPublish,
@@ -584,6 +673,45 @@ fun NewThreadBottomSheet(
                         ),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp, max = 120.dp)
                     )
+
+                    // Horizontal Preview Strip for up to 10 Selected Photos
+                    if (!isPollMode && selectedPhotos.isNotEmpty()) {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        ) {
+                            items(selectedPhotos, key = { it }) { uriStr ->
+                                val thumb = loadSampledBitmap(uriStr, reqSizePx = 240)
+                                Box(
+                                    modifier = Modifier
+                                        .size(92.dp)
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(Color(0xFF1C1E22))
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb,
+                                            contentDescription = "Selected Post Photo",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(20.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xBB000000))
+                                            .clickable { selectedPhotos.remove(uriStr) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("×", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     if (isPollMode) {
                         Column(
@@ -657,10 +785,7 @@ fun NewThreadBottomSheet(
 
                             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2B303A))
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 FilterChip(
                                     selected = isMultipleChoice,
                                     onClick = {
@@ -683,7 +808,7 @@ fun NewThreadBottomSheet(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    // Attachment Toolbar with XML Poll Toggle Icon
+                    // Post Toolbar: 10-Photo Picker Icon + Poll Toggle Icon
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -691,29 +816,48 @@ fun NewThreadBottomSheet(
                     ) {
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                             Icon(
+                                painter = painterResource(id = R.drawable.ic_media),
+                                contentDescription = "Select up to 10 Photos",
+                                tint = if (selectedPhotos.isNotEmpty() && !isPollMode) Color(0xFF38BDF8) else Color(0xFF71767B),
+                                modifier = Modifier.size(23.dp).clickable {
+                                    isPollMode = false
+                                    showPostPhotoPicker = true
+                                }
+                            )
+                            Icon(
                                 painter = painterResource(id = R.drawable.ic_poll),
                                 contentDescription = "Create Poll",
                                 tint = if (isPollMode) Color(0xFF38BDF8) else Color(0xFF71767B),
-                                modifier = Modifier.size(23.dp).clickable { isPollMode = !isPollMode }
+                                modifier = Modifier.size(23.dp).clickable {
+                                    isPollMode = !isPollMode
+                                    if (isPollMode) selectedPhotos.clear()
+                                }
                             )
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_gif),
-                                contentDescription = "Attach GIF",
-                                tint = Color(0xFF71767B),
-                                modifier = Modifier.size(23.dp)
-                            )
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_media),
-                                contentDescription = "Attach Photo",
-                                tint = Color(0xFF71767B),
-                                modifier = Modifier.size(23.dp)
-                            )
+                            if (selectedPhotos.isNotEmpty() && !isPollMode) {
+                                Text(
+                                    text = "${selectedPhotos.size}/10 photos",
+                                    color = Color(0xFF38BDF8),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
                         }
                         Text("${500 - draftText.length}", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))
+        }
+
+        if (showPostPhotoPicker) {
+            PostMultiPhotoPickerSheet(
+                initialSelected = selectedPhotos.toList(),
+                onDismiss = { showPostPhotoPicker = false },
+                onConfirmSelection = { chosen ->
+                    selectedPhotos.clear()
+                    selectedPhotos.addAll(chosen.take(10))
+                }
+            )
         }
     }
 }
@@ -730,26 +874,18 @@ fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, avatarUrl: String
         contentAlignment = Alignment.Center
     ) {
         if (bmp != null) {
-            Image(
-                bitmap = bmp,
-                contentDescription = "Avatar",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
+            Image(bitmap = bmp, contentDescription = "Avatar", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
-            Text(
-                text = initial,
-                color = Color.White,
-                style = MaterialTheme.typography.titleMedium,
-                fontSize = (sizeDp * 0.42).sp
-            )
+            Text(text = initial, color = Color.White, style = MaterialTheme.typography.titleMedium, fontSize = (sizeDp * 0.42).sp)
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeedScreen(
     threads: List<ThreadRowModel>,
+    listState: LazyListState = rememberLazyListState(),
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
     onOpenUser: (String) -> Unit,
@@ -764,7 +900,7 @@ fun FeedScreen(
         val dbMode = if (SupabaseConfig.isLiveConnected) "Supabase Live" else "Schema Wired (Local Mode)"
         "$rust • $cpp • $dbMode"
     }
-    LazyColumn(modifier = Modifier.fillMaxSize()) {
+    LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "engine_banner") {
             Text(
                 text = statusText,
@@ -775,17 +911,19 @@ fun FeedScreen(
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
         items(threads, key = { it.id }) { post ->
-            ThreadRow(
-                post = post,
-                hideLikeCounts = hideLikeCounts,
-                onClick = { onOpenThread(post) },
-                onUserClick = { onOpenUser(post.authorId) },
-                onReply = { onReplyClick(post) },
-                onToggleLike = { onToggleLike(post.id) },
-                onToggleRepost = { onToggleRepost(post.id) },
-                onVotePoll = { oid -> onVotePoll(post.id, oid) }
-            )
-            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            Column(modifier = Modifier.animateItem()) {
+                ThreadRow(
+                    post = post,
+                    hideLikeCounts = hideLikeCounts,
+                    onClick = { onOpenThread(post) },
+                    onUserClick = { onOpenUser(post.authorId) },
+                    onReply = { onReplyClick(post) },
+                    onToggleLike = { onToggleLike(post.id) },
+                    onToggleRepost = { onToggleRepost(post.id) },
+                    onVotePoll = { oid -> onVotePoll(post.id, oid) }
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            }
         }
     }
 }
@@ -836,7 +974,8 @@ fun SearchScreen(
                     onUserClick = { onOpenUser(post.authorId) },
                     onReply = { onReplyClick(post) },
                     onToggleLike = { onToggleLike(post.id) },
-                    onToggleRepost = { onToggleRepost(post.id) }
+                    onToggleRepost = { onToggleRepost(post.id) },
+                    onVotePoll = { oid -> onVotePoll(post.id, oid) }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
             }
@@ -869,20 +1008,10 @@ fun InboxScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CircleAvatar(
-                    initial = item.actor.displayName.take(1),
-                    sizeDp = 38,
-                    bgColor = Color(0xFF2F3336),
-                    onClick = { onOpenUser(item.actor.id) }
-                )
+                CircleAvatar(initial = item.actor.displayName.take(1), sizeDp = 38, bgColor = Color(0xFF2F3336), onClick = { onOpenUser(item.actor.id) })
                 Column(modifier = Modifier.weight(1f)) {
                     Row {
-                        Text(
-                            text = item.actor.displayName,
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.clickable { onOpenUser(item.actor.id) }
-                        )
+                        Text(item.actor.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable { onOpenUser(item.actor.id) })
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(actionLabel, color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
                     }
@@ -980,6 +1109,8 @@ fun ThreadRow(
     onToggleRepost: () -> Unit = {},
     onVotePoll: (String) -> Unit = {}
 ) {
+    val gifLoader = rememberGifImageLoader()
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -995,32 +1126,80 @@ fun ThreadRow(
 
         Column(modifier = Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = post.author.displayName,
-                    color = Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.clickable { onUserClick() }
-                )
+                Text(post.author.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium, modifier = Modifier.clickable { onUserClick() })
                 if (post.author.isVerified) {
                     Spacer(modifier = Modifier.width(4.dp))
                     Icon(painter = painterResource(id = R.drawable.ic_verified), contentDescription = "Verified", tint = Color.Unspecified, modifier = Modifier.size(16.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "@${post.author.username}",
-                    color = Color(0xFF71767B),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.clickable { onUserClick() }
-                )
+                Text("@${post.author.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium, modifier = Modifier.clickable { onUserClick() })
                 Spacer(modifier = Modifier.weight(1f))
                 Text(post.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
             }
 
-            Spacer(modifier = Modifier.height(5.dp))
-            Text(post.content, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
+            if (post.content.isNotBlank()) {
+                Spacer(modifier = Modifier.height(5.dp))
+                Text(post.content, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
+            }
+
+            // Cached Multi-Photo Carousel (Up to 10 Local Photos)
+            if (post.mediaPaths.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                if (post.mediaPaths.size == 1) {
+                    val singleBmp = loadSampledBitmap(post.mediaPaths[0], reqSizePx = 720)
+                    if (singleBmp != null) {
+                        Image(
+                            bitmap = singleBmp,
+                            contentDescription = "Post Photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .border(0.5.dp, Color(0xFF2F3336), RoundedCornerShape(16.dp))
+                        )
+                    }
+                } else {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        items(post.mediaPaths, key = { it }) { path ->
+                            val bmp = loadSampledBitmap(path, reqSizePx = 480)
+                            if (bmp != null) {
+                                Image(
+                                    bitmap = bmp,
+                                    contentDescription = "Post Photo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(width = 210.dp, height = 230.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .border(0.5.dp, Color(0xFF2F3336), RoundedCornerShape(16.dp))
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Animated GIPHY GIF Attachment in Comments
+            if (!post.gifUrl.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                AsyncImage(
+                    model = post.gifUrl,
+                    imageLoader = gifLoader,
+                    contentDescription = "Comment GIF",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(180.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(0.5.dp, Color(0xFF2F3336), RoundedCornerShape(16.dp))
+                )
+            }
+
+            // Interactive Animated Poll Card
             if (post.poll != null) {
                 AnimatedThreadPollCard(poll = post.poll, onVoteOption = onVotePoll)
             }
+
             Spacer(modifier = Modifier.height(14.dp))
 
             Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {

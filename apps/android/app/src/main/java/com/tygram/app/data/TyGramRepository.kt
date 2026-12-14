@@ -1,5 +1,15 @@
 package com.tygram.app.data
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import java.io.File
+import java.io.FileOutputStream
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+
 import com.tygram.app.NativeBridge
 
 import androidx.compose.runtime.mutableStateListOf
@@ -321,5 +331,91 @@ class TyGramRepository {
         threads[idx] = thread.copy(
             poll = poll.copy(options = updatedOptions, selectedOptionIds = updatedSelected)
         )
+    }
+
+    fun publishCommentWithGif(content: String, parentId: String, gifUrl: String?) {
+        val newReply = ThreadRowModel(
+            id = System.currentTimeMillis().toString(),
+            authorId = currentUser.value.id,
+            parentId = parentId,
+            rootId = parentId,
+            content = content.trim(),
+            timeAgo = "now",
+            author = currentUser.value,
+            gifUrl = gifUrl
+        )
+        threads.add(0, newReply)
+        currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
+        val idx = threads.indexOfFirst { it.id == parentId }
+        if (idx != -1) {
+            threads[idx] = threads[idx].copy(repliesCount = threads[idx].repliesCount + 1)
+        }
+    }
+
+    suspend fun publishThreadWithMedia(
+        context: Context,
+        content: String,
+        selectedUris: List<String>,
+        onProgress: (Float) -> Unit
+    ) {
+        onProgress(0.05f)
+        val cachedPaths = mutableListOf<String>()
+        val cacheFolder = File(context.cacheDir, "tygram_media_cache").apply { mkdirs() }
+
+        if (selectedUris.isEmpty()) {
+            onProgress(0.55f)
+            delay(180)
+            onProgress(1.0f)
+        } else {
+            val total = selectedUris.size.coerceAtMost(10)
+            withContext(Dispatchers.IO) {
+                selectedUris.take(10).forEachIndexed { index, uriStr ->
+                    runCatching {
+                        val uri = Uri.parse(uriStr)
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        context.contentResolver.openInputStream(uri)?.use {
+                            BitmapFactory.decodeStream(it, null, bounds)
+                        }
+                        // Use C++17 NDK engine to compute optimal max 1080px dimensions
+                        val (targetW, _) = NativeBridge.safeComputeDimensions(
+                            bounds.outWidth.coerceAtLeast(1),
+                            bounds.outHeight.coerceAtLeast(1),
+                            1080
+                        )
+                        var sample = 1
+                        while (bounds.outWidth / sample > targetW * 2) sample *= 2
+
+                        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        val bmp = context.contentResolver.openInputStream(uri)?.use {
+                            BitmapFactory.decodeStream(it, null, decodeOpts)
+                        }
+                        if (bmp != null) {
+                            val outFile = File(cacheFolder, "post_${System.currentTimeMillis()}_$index.jpg")
+                            FileOutputStream(outFile).use { fos ->
+                                bmp.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+                            }
+                            bmp.recycle()
+                            cachedPaths.add(Uri.fromFile(outFile).toString())
+                        }
+                    }
+                    val pct = 0.1f + (0.85f * ((index + 1).toFloat() / total.toFloat()))
+                    withContext(Dispatchers.Main) { onProgress(pct) }
+                    delay(90)
+                }
+            }
+            onProgress(1.0f)
+            delay(160)
+        }
+
+        val newPost = ThreadRowModel(
+            id = System.currentTimeMillis().toString(),
+            authorId = currentUser.value.id,
+            content = content.trim(),
+            timeAgo = "Just now",
+            author = currentUser.value,
+            mediaPaths = cachedPaths
+        )
+        threads.add(0, newPost)
+        currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
     }
 }

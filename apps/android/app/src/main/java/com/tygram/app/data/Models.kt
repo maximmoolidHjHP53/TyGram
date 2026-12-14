@@ -44,7 +44,9 @@ data class ThreadRowModel(
     val author: ProfileRow,
     val isLikedByMe: Boolean = false,
     val isRepostedByMe: Boolean = false,
-    val poll: ThreadPoll? = null
+    val poll: ThreadPoll? = null,
+    val mediaPaths: List<String> = emptyList(),
+    val gifUrl: String? = null
 )
 
 data class NotificationRow(
