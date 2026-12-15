@@ -223,6 +223,7 @@ fun TyGramMainApp() {
                                 profile = targetProfile,
                                 isCurrentUser = targetProfile.id == currentUser.id,
                                 isFollowing = targetProfile.id in repo.followingUserIds,
+                                followsYou = repo.followsYou(targetProfile.id),
                                 userThreads = repo.getThreadsByAuthor(targetProfile.id),
                                 hideLikeCounts = userSettings.hideLikeCounts,
                                 onToggleFollow = { repo.toggleFollow(targetProfile.id) },
@@ -290,6 +291,7 @@ fun TyGramMainApp() {
                                 following = repo.getFollowingList(targetProfile.id),
                                 currentUserId = currentUser.id,
                                 followingIds = repo.followingUserIds,
+                                followerIds = repo.followerUserIds.toList(),
                                 onToggleFollow = { repo.toggleFollow(it) },
                                 onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
                                 onBack = { popRoute() }
@@ -1512,7 +1514,7 @@ fun SearchScreen(
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
                                 ) {
                                     Text(
-                                        text = if (isFollowing) "Following" else "Follow",
+                                        text = followLabel(followUiState(isFollowing, repo.followsYou(exactUser.id))),
                                         color = if (isFollowing) Color.White else Color.Black,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold

@@ -44,6 +44,7 @@ class TyGramRepository {
     val blockedUserIds = mutableStateListOf<String>()
     val mutedUserIds = mutableStateListOf<String>()
     val followingUserIds = mutableStateListOf<String>()
+    val followerUserIds = mutableStateListOf<String>()
     val savedSearches = mutableStateListOf<String>()
 
     fun getVisibleRootThreads(): List<ThreadRowModel> {
@@ -125,6 +126,7 @@ class TyGramRepository {
                 followingUserIds.addAll(followingList.map { it.id })
             }
 
+            reloadFollowerIds()
             refreshAllFromSupabase()
         }
     }
@@ -230,10 +232,12 @@ class TyGramRepository {
                 }
             }
         }
+        reloadFollowerIds()
         StartupCoordinator.isRevalidating = false
     }
 
     suspend fun reloadNotifications() {
+        reloadFollowerIds()
         val uid = currentUser.value.id
         val list = SupabaseRemoteClient.fetchNotificationsFlat(uid, supabaseAccessToken.value)
         withContext(Dispatchers.Main) {
@@ -649,6 +653,20 @@ class TyGramRepository {
             SupabaseRemoteClient.syncFollow(currentUser.value.id, targetUserId, willFollow, supabaseAccessToken.value)
         }
     }
+
+    /** Accounts that follow the current user. Mirror image of followingUserIds. */
+    suspend fun reloadFollowerIds() {
+        val uid = currentUser.value.id
+        if (uid.isBlank()) return
+        val list = SupabaseRemoteClient.fetchFollowersFlat(uid, supabaseAccessToken.value)
+        withContext(Dispatchers.Main) {
+            followerUserIds.clear()
+            followerUserIds.addAll(list.map { it.id })
+        }
+    }
+
+    /** True when the account follows the current user. */
+    fun followsYou(userId: String): Boolean = userId in followerUserIds
 
     fun findExactUserMatch(rawQuery: String): ProfileRow? {
         val q = rawQuery.trim().removePrefix("@").lowercase()

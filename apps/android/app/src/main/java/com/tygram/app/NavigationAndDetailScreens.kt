@@ -37,6 +37,7 @@ fun OtherUserProfileScreen(
     profile: ProfileRow,
     isCurrentUser: Boolean,
     isFollowing: Boolean,
+    followsYou: Boolean = false,
     userThreads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
     onToggleFollow: () -> Unit,
@@ -104,7 +105,7 @@ fun OtherUserProfileScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "${profile.followersCount + if (isFollowing) 1 else 0} followers",
+                            text = "${profile.followersCount} followers",
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                             textDecoration = TextDecoration.Underline,
@@ -119,6 +120,7 @@ fun OtherUserProfileScreen(
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
+                    val followState = followUiState(isFollowing, followsYou)
                     if (isCurrentUser) {
                         OutlinedButton(
                             onClick = onEditProfile,
@@ -133,14 +135,14 @@ fun OtherUserProfileScreen(
                             onClick = onToggleFollow,
                             shape = RoundedCornerShape(10.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isFollowing) Color(0xFF16181C) else Color.White
+                                containerColor = if (followState == FollowUiState.FOLLOWING) Color(0xFF16181C) else Color.White
                             ),
-                            border = if (isFollowing) BorderStroke(1.dp, Color(0xFF2F3336)) else null,
+                            border = if (followState == FollowUiState.FOLLOWING) BorderStroke(1.dp, Color(0xFF2F3336)) else null,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = if (isFollowing) "Following" else "Follow",
-                                color = if (isFollowing) Color.White else Color.Black,
+                                text = followLabel(followState),
+                                color = if (followState == FollowUiState.FOLLOWING) Color.White else Color.Black,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontSize = 14.sp
                             )
@@ -347,6 +349,7 @@ fun FollowersFollowingScreen(
     following: List<ProfileRow>,
     currentUserId: String,
     followingIds: List<String>,
+    followerIds: List<String> = emptyList(),
     onToggleFollow: (String) -> Unit,
     onOpenUser: (String) -> Unit,
     onBack: () -> Unit
@@ -479,7 +482,7 @@ fun FollowersFollowingScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
                                 ) {
                                     Text(
-                                        text = if (isFollowingPerson) "Following" else "Follow",
+                                        text = followLabel(followUiState(isFollowingPerson, person.id in followerIds)),
                                         color = if (isFollowingPerson) Color.White else Color.Black,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
