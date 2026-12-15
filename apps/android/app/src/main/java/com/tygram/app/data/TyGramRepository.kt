@@ -183,6 +183,13 @@ class TyGramRepository {
         StartupCoordinator.isRevalidating = true
 
         val liveThreads = SupabaseRemoteClient.fetchLiveFeed(uid, token)
+        SupabaseRemoteClient.lastFeedError?.let { err ->
+            appContextForNotifications?.let { ctx ->
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(ctx, "Feed failed: $err", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         val liveNotifs = SupabaseRemoteClient.fetchNotifications(uid, token)
 
         withContext(Dispatchers.Main) {
@@ -380,6 +387,7 @@ class TyGramRepository {
             val idx = threads.indexOfFirst { it.id == tempId }
             if (idx != -1) threads[idx] = threads[idx].copy(id = realId)
         }
+        LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
         onProgress(1.0f)
         delay(120)
     }

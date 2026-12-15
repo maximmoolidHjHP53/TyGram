@@ -12,6 +12,7 @@ import java.net.URL
 import java.net.URLEncoder
 
 object SupabaseRemoteClient {
+    @Volatile var lastFeedError: String? = null
 
     private fun baseUrl(): String = SupabaseConfig.SUPABASE_URL.trimEnd('/')
     private fun pubKey(): String = SupabaseConfig.SUPABASE_PUBLISHABLE_KEY
@@ -388,7 +389,12 @@ object SupabaseRemoteClient {
                     connectTimeout = 8000
                     readTimeout = 8000
                 }
-                if (conn.responseCode !in 200..299) return@runCatching emptyList()
+                lastFeedError = null
+                if (conn.responseCode !in 200..299) {
+                    val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(200)
+                    lastFeedError = "HTTP ${conn.responseCode}: $body"
+                    return@runCatching emptyList()
+                }
 
                 val likedIds = fetchViewerLikedThreadIds(currentUserId, accessToken)
                 val repostedIds = fetchViewerRepostedThreadIds(currentUserId, accessToken)
@@ -473,7 +479,7 @@ object SupabaseRemoteClient {
                     )
                 }
                 out
-            }.getOrDefault(emptyList())
+            }.onFailure { lastFeedError = it.message }.getOrDefault(emptyList())
         }
     }
 
