@@ -247,7 +247,7 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
                 throw IllegalStateException("Supabase is not configured in this build.")
             }
             val exchange = exchangeGoogleTokenWithSupabase(idToken)
-                ?: throw IllegalStateException("Supabase rejected the Google sign-in.")
+                ?: throw IllegalStateException("Supabase rejected the Google sign-in. ${lastExchangeError.orEmpty()}")
             val supabaseToken: String = exchange.first
             val resolvedUserId: String = exchange.second
             val supabaseRefresh: String = exchange.third
@@ -271,6 +271,8 @@ private fun jwtNonce(idToken: String): String? = runCatching {
     val decoded = Base64.decode(payloadPart, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     JSONObject(String(decoded, Charsets.UTF_8)).optString("nonce").takeIf { it.isNotBlank() }
 }.getOrNull()
+
+private var lastExchangeError: String? = null
 
 private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Triple<String, String, String>? {
     return withContext(Dispatchers.IO) {
@@ -302,7 +304,11 @@ private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Triple<Str
                 if (accessToken.isNotBlank() && userId.isNotBlank() && refreshToken.isNotBlank()) {
                     Triple(accessToken, userId, refreshToken)
                 } else null
-            } else null
-        }.getOrNull()
+            } else {
+                val body = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(300)
+                lastExchangeError = "HTTP ${conn.responseCode}: $body"
+                null
+            }
+        }.onFailure { lastExchangeError = it.message }.getOrNull()
     }
 }
