@@ -597,6 +597,81 @@ object SupabaseRemoteClient {
         }
     }
 
+
+    suspend fun deleteRemoteThread(threadId: String, accessToken: String?) {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREADS}?id=eq.$threadId")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "DELETE"
+                    setRequestProperty("apikey", pubKey())
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                }
+                conn.responseCode
+            }
+        }
+    }
+
+    suspend fun togglePinRemoteThread(threadId: String, isPinned: Boolean, accessToken: String?) {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREADS}?id=eq.$threadId")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "PATCH"
+                    setRequestProperty("apikey", pubKey())
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                conn.outputStream.use { it.write("{\"is_pinned\":$isPinned}".toByteArray()) }
+                conn.responseCode
+            }
+        }
+    }
+
+    suspend fun insertQuoteThread(authorId: String, content: String, quoteThreadId: String, accessToken: String?): String? {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREADS}")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("apikey", pubKey())
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    setRequestProperty("Content-Type", "application/json")
+                    setRequestProperty("Prefer", "return=representation")
+                    doOutput = true
+                }
+                val body = JSONObject().apply {
+                    put("author_id", authorId)
+                    put("content", content.trim())
+                    put("quote_thread_id", quoteThreadId)
+                }.toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode in 200..299) {
+                    JSONArray(conn.inputStream.bufferedReader().use { it.readText() }).getJSONObject(0).getString("id")
+                } else null
+            }.getOrNull()
+        }
+    }
+
+    suspend fun deleteRemoteBlock(blockerId: String, blockedId: String, accessToken: String?) {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.BLOCKS}?blocker_id=eq.$blockerId&blocked_id=eq.$blockedId")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "DELETE"
+                    setRequestProperty("apikey", pubKey())
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                }
+                conn.responseCode
+            }
+        }
+    }
+
     suspend fun fetchFollowers(userId: String, accessToken: String?): List<ProfileRow> {
         if (!SupabaseConfig.isLiveConnected) return emptyList()
         return withContext(Dispatchers.IO) {

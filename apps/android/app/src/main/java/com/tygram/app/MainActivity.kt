@@ -67,6 +67,8 @@ fun TyGramMainApp() {
     var showEditProfile by remember { mutableStateOf(false) }
     var showNewThreadSheet by remember { mutableStateOf(false) }
     var commentSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
+    var optionsSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
+    var quoteSheetTarget by remember { mutableStateOf<ThreadRowModel?>(null) }
 
     // 0% -> 100% Real-Time Posting Progress State
     var isPostingBannerVisible by remember { mutableStateOf(false) }
@@ -130,7 +132,8 @@ fun TyGramMainApp() {
             onOpenNewThread = { showNewThreadSheet = true },
             onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
             onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
-            onReplyClick = { commentSheetTarget = it }
+            onReplyClick = { commentSheetTarget = it },
+            onMoreClick = { optionsSheetTarget = it }
         )
 
         AnimatedVisibility(
@@ -155,6 +158,7 @@ fun TyGramMainApp() {
                                             onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
+                    onMoreClick = onMoreClick,
                                 onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                             )
                         }
@@ -176,6 +180,7 @@ fun TyGramMainApp() {
                                             onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
+                    onMoreClick = onMoreClick,
                                 onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) },
                                 onBack = { popRoute() }
                             )
@@ -192,6 +197,7 @@ fun TyGramMainApp() {
                             mutedCount = repo.mutedUserIds.size,
                             onOpenEditProfile = { showEditProfile = true },
                             onOpenActivity = { pushRoute(AppRoute.Activity) },
+                            onOpenBlockedMuted = { pushRoute(AppRoute.BlockedMuted) },
                             onOpenSecurity = { pushRoute(AppRoute.Security) },
                             onLogout = {
                                 routeStack.clear()
@@ -207,6 +213,16 @@ fun TyGramMainApp() {
                             liked = repo.threads.filter { it.isLikedByMe },
                             reposted = repo.threads.filter { it.isRepostedByMe },
                             replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
+                            quotes = repo.threads.filter { it.authorId == currentUser.id && it.quoteThreadId != null },
+                            onBack = { popRoute() }
+                        )
+                    }
+                    is AppRoute.BlockedMuted -> {
+                        BlockedMutedManagerScreen(
+                            blockedIds = repo.blockedUserIds,
+                            mutedIds = repo.mutedUserIds,
+                            onUnblock = { repo.unblockUser(it) },
+                            onUnmute = { repo.mutedUserIds.remove(it) },
                             onBack = { popRoute() }
                         )
                     }
@@ -230,6 +246,31 @@ fun TyGramMainApp() {
                     else -> {}
                 }
             }
+        }
+
+        if (optionsSheetTarget != null) {
+            val target = optionsSheetTarget!!
+            ThreadOptionsBottomSheet(
+                post = target,
+                isOwner = target.authorId == currentUser.id,
+                onDismiss = { optionsSheetTarget = null },
+                onQuoteClick = { quoteSheetTarget = target },
+                onTogglePinClick = { repo.togglePinThread(target.id) },
+                onDeleteClick = { repo.deleteThread(target.id) },
+                onBlockAuthorClick = { repo.blockUser(target.authorId) }
+            )
+        }
+
+        if (quoteSheetTarget != null) {
+            val quoted = quoteSheetTarget!!
+            QuoteThreadBottomSheet(
+                quotedPost = quoted,
+                currentUser = currentUser,
+                onDismiss = { quoteSheetTarget = null },
+                onPublishQuote = { commentary ->
+                    repo.publishQuoteThread(commentary, quoted)
+                }
+            )
         }
 
         // Comment Sheet with GIPHY Selector ONLY for Comments
@@ -314,7 +355,8 @@ fun MainTabsScaffold(
     onOpenNewThread: () -> Unit,
     onOpenThread: (ThreadRowModel) -> Unit,
     onOpenUser: (String) -> Unit,
-    onReplyClick: (ThreadRowModel) -> Unit
+    onReplyClick: (ThreadRowModel) -> Unit,
+    onMoreClick: (ThreadRowModel) -> Unit = {}
 ) {
     Scaffold(
         containerColor = Color(0xFF000000),
@@ -493,6 +535,7 @@ fun MainTabsScaffold(
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) },
+                    onMoreClick = onMoreClick,
                     onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
                 1 -> SearchScreen(
@@ -504,6 +547,7 @@ fun MainTabsScaffold(
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) },
+                    onMoreClick = onMoreClick,
                     onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
                 3 -> InboxScreen(
@@ -515,13 +559,14 @@ fun MainTabsScaffold(
                     profile = currentUser,
                     onOpenFollowConnections = onOpenFollowConnections,
                     onEditProfileClick = onOpenEditProfile,
-                    userThreads = repo.threads.filter { it.authorId == currentUser.id },
+                    userThreads = repo.threads.filter { it.authorId == currentUser.id }.sortedByDescending { it.isPinned },
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = onOpenThread,
                     onOpenUser = onOpenUser,
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) },
+                    onMoreClick = onMoreClick,
                     onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
             }
@@ -1000,7 +1045,8 @@ fun FeedScreen(
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
-    onVotePoll: (String, String) -> Unit = { _, _ -> }
+    onVotePoll: (String, String) -> Unit = { _, _ -> },
+    onMoreClick: (ThreadRowModel) -> Unit = {}
 ) {
     // Windowed Pagination: Show 3 post cards initially, load 3 more when near bottom
     var visibleCount by remember { mutableIntStateOf(3) }
@@ -1085,7 +1131,8 @@ fun FeedScreen(
                     onReply = { onReplyClick(post) },
                     onToggleLike = { onToggleLike(post.id) },
                     onToggleRepost = { onToggleRepost(post.id) },
-                    onVotePoll = { oid -> onVotePoll(post.id, oid) }
+                    onVotePoll = { oid -> onVotePoll(post.id, oid) },
+                    onMoreClick = { onMoreClick(post) }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
             }
@@ -1109,7 +1156,8 @@ fun SearchScreen(
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
-    onVotePoll: (String, String) -> Unit = { _, _ -> }
+    onVotePoll: (String, String) -> Unit = { _, _ -> },
+    onMoreClick: (ThreadRowModel) -> Unit = {}
 ) {
     var query by remember { mutableStateOf("") }
     val trimmedQuery = query.trim()
@@ -1392,7 +1440,8 @@ fun SearchScreen(
                         onReply = { onReplyClick(post) },
                         onToggleLike = { onToggleLike(post.id) },
                         onToggleRepost = { onToggleRepost(post.id) },
-                        onVotePoll = { oid -> onVotePoll(post.id, oid) }
+                        onVotePoll = { oid -> onVotePoll(post.id, oid) },
+                    onMoreClick = { onMoreClick(post) }
                     )
                     HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
                 }
@@ -1469,7 +1518,8 @@ fun ProfileScreen(
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
-    onVotePoll: (String, String) -> Unit = { _, _ -> }
+    onVotePoll: (String, String) -> Unit = { _, _ -> },
+    onMoreClick: (ThreadRowModel) -> Unit = {}
 ) {
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         item(key = "profile_header") {
@@ -1535,7 +1585,8 @@ fun ProfileScreen(
                 onReply = { onReplyClick(post) },
                 onToggleLike = { onToggleLike(post.id) },
                 onToggleRepost = { onToggleRepost(post.id) },
-                onVotePoll = { oid -> onVotePoll(post.id, oid) }
+                onVotePoll = { oid -> onVotePoll(post.id, oid) },
+                    onMoreClick = { onMoreClick(post) }
             )
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
@@ -1551,7 +1602,8 @@ fun ThreadRow(
     onReply: () -> Unit = {},
     onToggleLike: () -> Unit = {},
     onToggleRepost: () -> Unit = {},
-    onVotePoll: (String) -> Unit = {}
+    onVotePoll: (String) -> Unit = {},
+    onMoreClick: () -> Unit = {}
 ) {
     val gifLoader = rememberGifImageLoader()
 
@@ -1578,7 +1630,18 @@ fun ThreadRow(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("@${post.author.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium, modifier = Modifier.clickable { onUserClick() })
                 Spacer(modifier = Modifier.weight(1f))
+                if (post.isPinned) {
+                    Text("Pinned", color = Color(0xFF38BDF8), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
                 Text(post.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_more),
+                    contentDescription = "More options",
+                    tint = Color(0xFF71767B),
+                    modifier = Modifier.size(18.dp).clickable { onMoreClick() }
+                )
             }
 
             if (post.content.isNotBlank()) {

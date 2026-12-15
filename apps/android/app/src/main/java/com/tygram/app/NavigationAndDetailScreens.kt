@@ -27,6 +27,7 @@ sealed class AppRoute {
     data class FollowConnections(val userId: String, val initialTab: Int = 0) : AppRoute()
     data object Settings : AppRoute()
     data object Activity : AppRoute()
+    data object BlockedMuted : AppRoute()
     data object Security : AppRoute()
 }
 

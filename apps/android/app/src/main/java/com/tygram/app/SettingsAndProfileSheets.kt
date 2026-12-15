@@ -163,6 +163,7 @@ fun FullSettingsScreen(
     mutedCount: Int,
     onOpenEditProfile: () -> Unit,
     onOpenActivity: () -> Unit,
+    onOpenBlockedMuted: () -> Unit = {},
     onOpenSecurity: () -> Unit,
     onLogout: () -> Unit,
     onBack: () -> Unit
@@ -197,7 +198,7 @@ fun FullSettingsScreen(
             SettingsSwitchRow(R.drawable.ic_like, "Hide like counts", "Hide total like numbers on threads across your feed", settings.hideLikeCounts) {
                 onUpdateSettings(settings.copy(hideLikeCounts = it))
             }
-            SettingsNavRow(R.drawable.ic_block, "Blocked & muted profiles", "$blockedCount blocked • $mutedCount muted accounts") {}
+            SettingsNavRow(R.drawable.ic_block, "Blocked & muted profiles", "$blockedCount blocked • $mutedCount muted accounts", onOpenBlockedMuted)
 
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336), modifier = Modifier.padding(vertical = 12.dp))
 
@@ -298,9 +299,15 @@ fun SettingsSwitchRow(iconRes: Int, title: String, subtitle: String, checked: Bo
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun YourActivityScreen(liked: List<ThreadRowModel>, reposted: List<ThreadRowModel>, replies: List<ThreadRowModel>, onBack: () -> Unit) {
+fun YourActivityScreen(
+    liked: List<ThreadRowModel>,
+    reposted: List<ThreadRowModel>,
+    replies: List<ThreadRowModel>,
+    quotes: List<ThreadRowModel> = emptyList(),
+    onBack: () -> Unit
+) {
     var filter by remember { mutableIntStateOf(0) }
-    val list = when (filter) { 0 -> liked; 1 -> replies; else -> reposted }
+    val list = when (filter) { 0 -> liked; 1 -> replies; 2 -> reposted; else -> quotes }
     Scaffold(
         containerColor = Color(0xFF000000),
         topBar = {
@@ -312,16 +319,78 @@ fun YourActivityScreen(liked: List<ThreadRowModel>, reposted: List<ThreadRowMode
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Likes (${liked.size})", "Replies (${replies.size})", "Reposts (${reposted.size})").forEachIndexed { idx, label ->
-                    FilterChip(selected = filter == idx, onClick = { filter = idx }, label = { Text(label, fontSize = 13.sp) })
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(
+                    "Likes (${liked.size})",
+                    "Replies (${replies.size})",
+                    "Reposts (${reposted.size})",
+                    "Quotes (${quotes.size})"
+                ).forEachIndexed { idx, label ->
+                    FilterChip(selected = filter == idx, onClick = { filter = idx }, label = { Text(label, fontSize = 12.sp) })
                 }
             }
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
-            LazyColumn(Modifier.fillMaxSize()) {
-                items(list, key = { it.id }) { post ->
-                    ThreadRow(post = post, hideLikeCounts = false)
-                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            if (list.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No activity recorded in this category yet", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxSize()) {
+                    items(list, key = { it.id }) { post ->
+                        ThreadRow(post = post, hideLikeCounts = false)
+                        HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BlockedMutedManagerScreen(
+    blockedIds: List<String>,
+    mutedIds: List<String>,
+    onUnblock: (String) -> Unit,
+    onUnmute: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF000000), titleContentColor = Color.White),
+                navigationIcon = { IconButton(onClick = onBack) { Icon(painterResource(R.drawable.ic_back), "Back", tint = Color.White) } },
+                title = { Text("Blocked & muted", style = MaterialTheme.typography.titleLarge) }
+            )
+        }
+    ) { padding ->
+        Column(Modifier.fillMaxSize().padding(padding).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsHeader("Blocked Accounts (${blockedIds.size})", "Blocked users cannot see your profile or reply to your threads")
+            if (blockedIds.isEmpty()) {
+                Text("No blocked accounts", color = Color(0xFF71767B), fontSize = 14.sp)
+            } else {
+                blockedIds.forEach { uid ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text(uid, color = Color.White, fontSize = 14.sp)
+                        OutlinedButton(onClick = { onUnblock(uid) }, shape = RoundedCornerShape(16.dp)) {
+                            Text("Unblock", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            SettingsHeader("Muted Accounts (${mutedIds.size})", "Muted users' posts are hidden from your Home feed")
+            if (mutedIds.isEmpty()) {
+                Text("No muted accounts", color = Color(0xFF71767B), fontSize = 14.sp)
+            } else {
+                mutedIds.forEach { uid ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                        Text(uid, color = Color.White, fontSize = 14.sp)
+                        OutlinedButton(onClick = { onUnmute(uid) }, shape = RoundedCornerShape(16.dp)) {
+                            Text("Unmute", color = Color.White, fontSize = 12.sp)
+                        }
+                    }
                 }
             }
         }

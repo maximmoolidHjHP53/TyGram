@@ -646,4 +646,59 @@ class TyGramRepository {
     fun clearHomeUnreadIndicator() {
         unreadHomeFeedCount.value = 0
     }
+
+    fun deleteThread(threadId: String) {
+        threads.removeAll { it.id == threadId || it.parentId == threadId }
+        currentUser.value = currentUser.value.copy(threadsCount = (currentUser.value.threadsCount - 1).coerceAtLeast(0))
+        repoScope.launch {
+            SupabaseRemoteClient.deleteRemoteThread(threadId, supabaseAccessToken.value)
+        }
+    }
+
+    fun togglePinThread(threadId: String) {
+        val idx = threads.indexOfFirst { it.id == threadId }
+        if (idx == -1) return
+        val nextPinned = !threads[idx].isPinned
+        for (i in threads.indices) {
+            if (threads[i].authorId == currentUser.value.id) {
+                threads[i] = threads[i].copy(isPinned = if (i == idx) nextPinned else false)
+            }
+        }
+        repoScope.launch {
+            SupabaseRemoteClient.togglePinRemoteThread(threadId, nextPinned, supabaseAccessToken.value)
+        }
+    }
+
+    fun publishQuoteThread(commentary: String, quotedPost: ThreadRowModel) {
+        val me = currentUser.value
+        if (me.id.isBlank() || commentary.isBlank()) return
+        val tempId = "temp_${System.currentTimeMillis()}"
+        val quoteRow = ThreadRowModel(
+            id = tempId,
+            authorId = me.id,
+            quoteThreadId = quotedPost.id,
+            content = commentary.trim(),
+            timeAgo = "Just now",
+            author = me
+        )
+        threads.add(0, quoteRow)
+        currentUser.value = me.copy(threadsCount = me.threadsCount + 1)
+
+        repoScope.launch {
+            val realId = SupabaseRemoteClient.insertQuoteThread(me.id, commentary, quotedPost.id, supabaseAccessToken.value)
+            if (realId != null) {
+                withContext(Dispatchers.Main) {
+                    val idx = threads.indexOfFirst { it.id == tempId }
+                    if (idx != -1) threads[idx] = threads[idx].copy(id = realId)
+                }
+            }
+        }
+    }
+
+    fun unblockUser(targetUserId: String) {
+        blockedUserIds.remove(targetUserId)
+        repoScope.launch {
+            SupabaseRemoteClient.deleteRemoteBlock(currentUser.value.id, targetUserId, supabaseAccessToken.value)
+        }
+    }
 }
