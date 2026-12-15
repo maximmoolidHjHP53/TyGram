@@ -6,7 +6,10 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.File
 import java.io.FileOutputStream
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
@@ -17,6 +20,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 
 class TyGramRepository {
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     val isAuthenticated = mutableStateOf(false)
     val supabaseAccessToken = mutableStateOf<String?>(null)
 
@@ -169,6 +173,9 @@ class TyGramRepository {
         )
         threads.add(0, newThread)
         currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
+        repoScope.launch {
+            SupabaseRemoteClient.insertRemoteThread(newThread, supabaseAccessToken.value)
+        }
 
         if (parentId != null) {
             val idx = threads.indexOfFirst { it.id == parentId }
@@ -298,6 +305,9 @@ class TyGramRepository {
         )
         threads.add(0, newThread)
         currentUser.value = currentUser.value.copy(threadsCount = currentUser.value.threadsCount + 1)
+        repoScope.launch {
+            SupabaseRemoteClient.insertRemoteThread(newThread, supabaseAccessToken.value)
+        }
     }
 
     fun voteOnPoll(threadId: String, optionId: String) {
@@ -476,6 +486,16 @@ class TyGramRepository {
         currentUser.value = updatedProfile
         supabaseAccessToken.value = auth.supabaseAccessToken
         isAuthenticated.value = true
+        repoScope.launch {
+            SupabaseRemoteClient.upsertProfile(updatedProfile, auth.supabaseAccessToken)
+            val remoteThreads = SupabaseRemoteClient.fetchLatestThreads()
+            if (remoteThreads.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    val existingIds = threads.map { it.id }.toSet()
+                    remoteThreads.filter { it.id !in existingIds }.forEach { threads.add(it) }
+                }
+            }
+        }
     }
 
     fun signOut() {

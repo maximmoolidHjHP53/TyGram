@@ -89,13 +89,27 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Decode Permanent Release Keystore from Secret
+        if: env.ANDROID_KEYSTORE_BASE64 != ''
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > apps/android/app/tygram-release.jks
+
       - name: Build TyGram Release APK (With GitHub Secrets)
         working-directory: apps/android
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
           GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Verify Signed APK
+        run: |
+          $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs apps/android/app/build/outputs/apk/release/app-release.apk
 
       - name: Upload TyGram APK Artifact
         uses: actions/upload-artifact@v4

@@ -3,6 +3,7 @@ package com.tygram.app
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.util.Base64
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -21,12 +22,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
 import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
@@ -38,7 +41,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.SecureRandom
-import android.util.Base64
 
 data class GoogleAuthResult(
     val userId: String,
@@ -84,7 +86,6 @@ fun GoogleSignInScreen(
             .systemBarsPadding()
             .padding(horizontal = 28.dp)
     ) {
-        // Brand Identity Center-Top
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -106,7 +107,6 @@ fun GoogleSignInScreen(
             )
         }
 
-        // Bottom Rounded Native Google Sign-In Button ONLY
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -118,7 +118,8 @@ fun GoogleSignInScreen(
                     text = errorMessage!!,
                     color = Color(0xFFF4212E),
                     fontSize = 13.sp,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(bottom = 14.dp)
                 )
             }
 
@@ -135,7 +136,10 @@ fun GoogleSignInScreen(
                             onSignedIn(authData)
                         }.onFailure { err ->
                             if (err !is GetCredentialCancellationException) {
-                                errorMessage = err.message ?: "Google Sign-In failed. Check Google Play Services."
+                                errorMessage = when (err) {
+                                    is NoCredentialException -> "No Google account found on device. Add a Google account in Android Settings."
+                                    else -> err.message ?: "Google Sign-In failed."
+                                }
                             }
                         }
                     }
@@ -191,24 +195,42 @@ fun GoogleSignInScreen(
 
 private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Result<GoogleAuthResult> {
     return runCatching {
-        val credentialManager = CredentialManager.create(activity)
-        val serverClientId = SupabaseConfig.GOOGLE_WEB_CLIENT_ID.ifBlank {
-            "googleusercontent.com"
+        val serverClientId = SupabaseConfig.GOOGLE_WEB_CLIENT_ID
+        if (serverClientId.isBlank()) {
+            throw IllegalStateException("Missing GOOGLE_WEB_CLIENT_ID secret in build.")
         }
 
-        // Triggers the native OS Google Account Selector Bottom Sheet
-        val signInWithGoogleOption = GetSignInWithGoogleOption.Builder(serverClientId)
-            .setNonce(generateNonce())
+        val credentialManager = CredentialManager.create(activity)
+        val nonce = generateNonce()
+
+        // Tier 1: Direct Sign-In with Google Account Selector Bottom Sheet
+        val signInButtonOption = GetSignInWithGoogleOption.Builder(serverClientId)
+            .setNonce(nonce)
             .build()
 
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(signInWithGoogleOption)
-            .build()
-
-        val response = credentialManager.getCredential(
-            context = activity,
-            request = request
-        )
+        val response = try {
+            credentialManager.getCredential(
+                context = activity,
+                request = GetCredentialRequest.Builder()
+                    .addCredentialOption(signInButtonOption)
+                    .build()
+            )
+        } catch (e: Exception) {
+            if (e is GetCredentialCancellationException) throw e
+            // Tier 2 Fallback: Standard Google ID Option (all accounts on device)
+            val googleIdOption = GetGoogleIdOption.Builder()
+                .setFilterByAuthorizedAccounts(false)
+                .setServerClientId(serverClientId)
+                .setAutoSelectEnabled(false)
+                .setNonce(nonce)
+                .build()
+            credentialManager.getCredential(
+                context = activity,
+                request = GetCredentialRequest.Builder()
+                    .addCredentialOption(googleIdOption)
+                    .build()
+            )
+        }
 
         val credential = response.credential
         if (credential is CustomCredential &&
@@ -220,7 +242,6 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
             val displayName = googleCred.displayName ?: email.substringBefore("@")
             val avatarUrl = googleCred.profilePictureUri?.toString() ?: ""
 
-            // Exchange Google ID Token with Supabase Auth using GitHub Secrets (SUPABASE_URL & SUPABASE_PUBLISHABLE_KEY)
             var supabaseToken: String? = null
             var resolvedUserId = "google_${email.hashCode()}"
 
@@ -240,7 +261,7 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
                 supabaseAccessToken = supabaseToken
             )
         } else {
-            throw IllegalStateException("Unexpected credential type returned")
+            throw IllegalStateException("Invalid Google credential response.")
         }
     }
 }

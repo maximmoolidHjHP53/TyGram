@@ -900,7 +900,8 @@ fun NewThreadBottomSheet(
 
 @Composable
 fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, avatarUrl: String = "", onClick: (() -> Unit)? = null) {
-    val bmp = loadSampledBitmap(avatarUrl, reqSizePx = sizeDp * 3)
+    val isRemote = avatarUrl.startsWith("http://") || avatarUrl.startsWith("https://")
+    val bmp = if (!isRemote) loadSampledBitmap(avatarUrl, reqSizePx = sizeDp * 3) else null
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
@@ -909,7 +910,9 @@ fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, avatarUrl: String
             .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         contentAlignment = Alignment.Center
     ) {
-        if (bmp != null) {
+        if (isRemote) {
+            AsyncImage(model = avatarUrl, contentDescription = "Avatar", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        } else if (bmp != null) {
             Image(bitmap = bmp, contentDescription = "Avatar", contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
         } else {
             Text(text = initial, color = Color.White, style = MaterialTheme.typography.titleMedium, fontSize = (sizeDp * 0.42).sp)
