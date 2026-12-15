@@ -121,7 +121,24 @@ object LocalDiskCacheStore {
         runCatching {
             File(cacheDir(context), "feed_snapshot.json").delete()
             File(cacheDir(context), "profile_cache.json").delete()
+            File(cacheDir(context), "refresh_token.json").delete()
         }
+    }
+
+    fun saveRefreshToken(context: Context, token: String?) {
+        runCatching {
+            val file = File(cacheDir(context), "refresh_token.json")
+            if (token.isNullOrBlank()) file.delete()
+            else file.writeText(JSONObject().put("token", token).toString())
+        }
+    }
+
+    fun loadRefreshToken(context: Context): String? {
+        return runCatching {
+            val file = File(cacheDir(context), "refresh_token.json")
+            if (!file.exists()) null
+            else JSONObject(file.readText()).optString("token").takeIf { it.isNotBlank() }
+        }.getOrNull()
     }
 
     fun loadProfileCache(context: Context): Triple<Boolean, ProfileRow, String?>? {

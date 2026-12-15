@@ -48,6 +48,7 @@ data class GoogleAuthResult(
     val displayName: String,
     val avatarUrl: String,
     val supabaseAccessToken: String? = null
+    val supabaseRefreshToken: String? = null
 )
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -249,13 +250,15 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
                 ?: throw IllegalStateException("Supabase rejected the Google sign-in.")
             val supabaseToken: String = exchange.first
             val resolvedUserId: String = exchange.second
+            val supabaseRefresh: String = exchange.third
 
             GoogleAuthResult(
                 userId = resolvedUserId,
                 email = email,
                 displayName = displayName,
                 avatarUrl = avatarUrl,
-                supabaseAccessToken = supabaseToken
+                supabaseAccessToken = supabaseToken,
+                supabaseRefreshToken = supabaseRefresh
             )
         } else {
             throw IllegalStateException("Invalid Google credential response.")
@@ -269,7 +272,7 @@ private fun jwtNonce(idToken: String): String? = runCatching {
     JSONObject(String(decoded, Charsets.UTF_8)).optString("nonce").takeIf { it.isNotBlank() }
 }.getOrNull()
 
-private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Pair<String, String>? {
+private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Triple<String, String, String>? {
     return withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = SupabaseConfig.SUPABASE_URL.trimEnd('/')
@@ -295,8 +298,9 @@ private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Pair<Strin
                 val json = JSONObject(resp)
                 val accessToken = json.optString("access_token")
                 val userId = json.optJSONObject("user")?.optString("id") ?: ""
-                if (accessToken.isNotBlank() && userId.isNotBlank()) {
-                    Pair(accessToken, userId)
+                val refreshToken = json.optString("refresh_token")
+                if (accessToken.isNotBlank() && userId.isNotBlank() && refreshToken.isNotBlank()) {
+                    Triple(accessToken, userId, refreshToken)
                 } else null
             } else null
         }.getOrNull()

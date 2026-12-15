@@ -23,6 +23,7 @@ class TyGramRepository {
 
     val isAuthenticated = mutableStateOf(false)
     val supabaseAccessToken = mutableStateOf<String?>(null)
+    val supabaseRefreshToken = mutableStateOf<String?>(null)
     private var hasHydratedInitialCache = false
 
     val currentUser = mutableStateOf(
@@ -94,6 +95,9 @@ class TyGramRepository {
         currentUser.value = initialProfile
         settings.value = UserSettingsRow(userId = auth.userId)
         supabaseAccessToken.value = auth.supabaseAccessToken
+        supabaseRefreshToken.value = auth.supabaseRefreshToken
+        appContextForNotifications?.let { LocalDiskCacheStore.saveRefreshToken(it, auth.supabaseRefreshToken) }
+        startSessionRefresher()
         isAuthenticated.value = true
         realtimeEngine.start(auth.supabaseAccessToken)
         StartupCoordinator.isSocketLive = true
@@ -125,8 +129,53 @@ class TyGramRepository {
         }
     }
 
+    private val refreshMutex = kotlinx.coroutines.sync.Mutex()
+    private var refresherStarted = false
+
+    private fun tokenExpiresSoon(token: String?): Boolean {
+        if (token.isNullOrBlank()) return true
+        return runCatching {
+            val payload = token.split(".")[1]
+            val decoded = android.util.Base64.decode(
+                payload,
+                android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP
+            )
+            val exp = org.json.JSONObject(String(decoded, Charsets.UTF_8)).optLong("exp", 0L)
+            exp - System.currentTimeMillis() / 1000L < 120L
+        }.getOrDefault(true)
+    }
+
+    suspend fun ensureFreshSession() {
+        if (!tokenExpiresSoon(supabaseAccessToken.value)) return
+        refreshMutex.lock()
+        try {
+            if (!tokenExpiresSoon(supabaseAccessToken.value)) return
+            val rt = supabaseRefreshToken.value ?: return
+            val pair = SupabaseRemoteClient.refreshSession(rt) ?: return
+            withContext(Dispatchers.Main) {
+                supabaseAccessToken.value = pair.first
+                supabaseRefreshToken.value = pair.second
+            }
+            appContextForNotifications?.let { LocalDiskCacheStore.saveRefreshToken(it, pair.second) }
+        } finally {
+            refreshMutex.unlock()
+        }
+    }
+
+    fun startSessionRefresher() {
+        if (refresherStarted) return
+        refresherStarted = true
+        repoScope.launch {
+            while (true) {
+                delay(45L * 60L * 1000L)
+                ensureFreshSession()
+            }
+        }
+    }
+
     suspend fun refreshAllFromSupabase() {
         if (!SupabaseConfig.isLiveConnected) return
+        ensureFreshSession()
         val uid = currentUser.value.id
         val token = supabaseAccessToken.value
         StartupCoordinator.isRevalidating = true
@@ -180,6 +229,7 @@ class TyGramRepository {
         appContextForNotifications?.let { LocalDiskCacheStore.clearAll(it) }
         StartupCoordinator.isSocketLive = false
         supabaseAccessToken.value = null
+        supabaseRefreshToken.value = null
         isAuthenticated.value = false
         threads.clear()
         notifications.clear()
@@ -284,6 +334,7 @@ class TyGramRepository {
 
         // Upload cached images to Supabase Storage bucket 'thread-media'
         val uploadedPublicUrls = mutableListOf<String>()
+        ensureFreshSession()
         val token = supabaseAccessToken.value
         if (localCachedPaths.isNotEmpty() && SupabaseConfig.isLiveConnected && !token.isNullOrBlank()) {
             localCachedPaths.forEachIndexed { idx, localUri ->
@@ -575,6 +626,7 @@ class TyGramRepository {
             if (cachedAuth && cachedProfile.id.isNotBlank() && !cachedToken.isNullOrBlank()) {
                 currentUser.value = cachedProfile
                 supabaseAccessToken.value = cachedToken
+                supabaseRefreshToken.value = LocalDiskCacheStore.loadRefreshToken(context)
                 isAuthenticated.value = true
             }
         }
@@ -588,6 +640,7 @@ class TyGramRepository {
 
         if (isAuthenticated.value && SupabaseConfig.isLiveConnected) {
             realtimeEngine.start(supabaseAccessToken.value)
+            startSessionRefresher()
             StartupCoordinator.isSocketLive = true
             repoScope.launch {
                 refreshAllFromSupabase()

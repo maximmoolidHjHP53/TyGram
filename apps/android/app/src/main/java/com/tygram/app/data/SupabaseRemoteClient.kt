@@ -20,6 +20,31 @@ object SupabaseRemoteClient {
         return "Bearer ${accessToken?.takeIf { it.isNotBlank() } ?: pubKey()}"
     }
 
+    suspend fun refreshSession(refreshToken: String): Pair<String, String>? {
+        if (!SupabaseConfig.isLiveConnected || refreshToken.isBlank()) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("${baseUrl()}/auth/v1/token?grant_type=refresh_token")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("apikey", pubKey())
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                    connectTimeout = 8000
+                    readTimeout = 8000
+                }
+                val body = JSONObject().put("refresh_token", refreshToken).toString()
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                if (conn.responseCode in 200..299) {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val access = json.optString("access_token")
+                    val refresh = json.optString("refresh_token")
+                    if (access.isNotBlank() && refresh.isNotBlank()) Pair(access, refresh) else null
+                } else null
+            }.getOrNull()
+        }
+    }
+
     // 1. STORAGE UPLOAD (Avatars & Thread Media Buckets)
     suspend fun uploadBinaryToStorage(
         context: Context,
@@ -77,7 +102,17 @@ object SupabaseRemoteClient {
                 if (getConn.responseCode in 200..299) {
                     val arr = JSONArray(getConn.inputStream.bufferedReader().use { it.readText() })
                     if (arr.length() > 0) {
-                        return@runCatching parseProfileJson(arr.getJSONObject(0))
+                        val existing = parseProfileJson(arr.getJSONObject(0))
+                        if (existing.username.startsWith("user_") && existing.username != defaultUsername) {
+                            return@runCatching upsertProfileSafe(
+                                existing.copy(
+                                    username = defaultUsername,
+                                    displayName = if (existing.displayName == "TyGram User") defaultDisplayName else existing.displayName
+                                ),
+                                accessToken
+                            )
+                        }
+                        return@runCatching existing
                     }
                 }
                 val created = ProfileRow(
@@ -86,10 +121,48 @@ object SupabaseRemoteClient {
                     displayName = defaultDisplayName,
                     avatarUrl = defaultAvatar
                 )
-                upsertProfile(created, accessToken)
-                created
+                upsertProfileSafe(created, accessToken)
             }.getOrNull()
         }
+    }
+
+    suspend fun upsertProfileSafe(profile: ProfileRow, accessToken: String?): ProfileRow {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return profile
+        return withContext(Dispatchers.IO) {
+            val rawId = profile.id.replace("-", "")
+            var candidate = profile
+            for (attempt in 0..3) {
+                val code = postProfileRow(candidate, accessToken)
+                if (code != 409) return@withContext candidate
+                candidate = profile.copy(username = "${profile.username.take(20)}_${rawId.take(4 + attempt)}")
+            }
+            candidate
+        }
+    }
+
+    private fun postProfileRow(profile: ProfileRow, accessToken: String): Int {
+        return runCatching {
+            val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.PROFILES}?on_conflict=id")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("apikey", pubKey())
+                setRequestProperty("Authorization", "Bearer $accessToken")
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "resolution=merge-duplicates")
+                doOutput = true
+            }
+            val body = JSONObject().apply {
+                put("id", profile.id)
+                put("username", profile.username)
+                put("display_name", profile.displayName)
+                put("bio", profile.bio)
+                put("website_url", profile.websiteUrl)
+                put("avatar_url", profile.avatarUrl)
+                put("is_private", profile.isPrivate)
+            }.toString()
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            conn.responseCode
+        }.getOrDefault(-1)
     }
 
     suspend fun upsertProfile(profile: ProfileRow, accessToken: String?) {
