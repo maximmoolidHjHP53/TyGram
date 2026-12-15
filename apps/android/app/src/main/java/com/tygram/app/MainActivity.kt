@@ -56,6 +56,7 @@ fun TyGramMainApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val repo = remember { TyGramRepository() }
+    val isAuthenticated by repo.isAuthenticated
     val currentUser by repo.currentUser
     val userSettings by repo.settings
 
@@ -71,6 +72,15 @@ fun TyGramMainApp() {
     var isPostingBannerVisible by remember { mutableStateOf(false) }
     var postingProgress by remember { mutableFloatStateOf(0f) }
     val homeListState = rememberLazyListState()
+
+    if (!isAuthenticated) {
+        GoogleSignInScreen(
+            onSignedIn = { authResult ->
+                repo.signInWithGoogle(authResult)
+            }
+        )
+        return
+    }
 
     val currentRoute = routeStack.last()
 
@@ -176,10 +186,10 @@ fun TyGramMainApp() {
                             onOpenActivity = { pushRoute(AppRoute.Activity) },
                             onOpenSecurity = { pushRoute(AppRoute.Security) },
                             onLogout = {
-                                isNavigatingBack = true
                                 routeStack.clear()
                                 routeStack.add(AppRoute.MainTabs)
                                 selectedTab = 0
+                                repo.signOut()
                             },
                             onBack = { popRoute() }
                         )

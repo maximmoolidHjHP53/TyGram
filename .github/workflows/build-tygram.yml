@@ -89,8 +89,12 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Build TyGram Debug APK
+      - name: Build TyGram Release APK (With GitHub Secrets)
         working-directory: apps/android
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_PUBLISHABLE_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY }}
+          GOOGLE_WEB_CLIENT_ID: ${{ secrets.GOOGLE_WEB_CLIENT_ID }}
         run: gradle assembleRelease --no-daemon --stacktrace
 
       - name: Upload TyGram APK Artifact

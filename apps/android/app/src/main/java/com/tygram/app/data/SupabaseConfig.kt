@@ -1,14 +1,15 @@
 package com.tygram.app.data
 
+import com.tygram.app.BuildConfig
+
 object SupabaseConfig {
-    // Keep empty for local offline mode; paste your Supabase Project URL & Anon Key later
-    const val SUPABASE_URL = ""
-    const val SUPABASE_ANON_KEY = ""
+    val SUPABASE_URL: String = BuildConfig.SUPABASE_URL
+    val SUPABASE_PUBLISHABLE_KEY: String = BuildConfig.SUPABASE_PUBLISHABLE_KEY
+    val GOOGLE_WEB_CLIENT_ID: String = BuildConfig.GOOGLE_WEB_CLIENT_ID
 
     val isLiveConnected: Boolean
-        get() = SUPABASE_URL.isNotBlank() && SUPABASE_ANON_KEY.isNotBlank()
+        get() = SUPABASE_URL.isNotBlank() && SUPABASE_PUBLISHABLE_KEY.isNotBlank()
 
-    // Exact SQL table & bucket mappings from supabase/migrations/
     object Tables {
         const val PROFILES = "profiles"
         const val USER_SETTINGS = "user_settings"

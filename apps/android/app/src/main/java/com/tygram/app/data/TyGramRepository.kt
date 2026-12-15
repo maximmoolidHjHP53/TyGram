@@ -10,12 +10,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
+import com.tygram.app.GoogleAuthResult
 import com.tygram.app.NativeBridge
 
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 
 class TyGramRepository {
+    val isAuthenticated = mutableStateOf(false)
+    val supabaseAccessToken = mutableStateOf<String?>(null)
+
     val currentUser = mutableStateOf(
         ProfileRow(
             id = "00000000-0000-0000-0000-000000000001",
@@ -458,5 +462,24 @@ class TyGramRepository {
         } else {
             all.filter { it.id != userId }
         }
+    }
+
+    fun signInWithGoogle(auth: GoogleAuthResult) {
+        val rawHandle = auth.email.substringBefore("@").lowercase().replace(Regex("[^a-z0-9_.]"), "")
+        val safeUsername = if (rawHandle.length >= 3) rawHandle else "user_${auth.userId.takeLast(5)}"
+        val updatedProfile = currentUser.value.copy(
+            id = auth.userId,
+            username = safeUsername,
+            displayName = auth.displayName.ifBlank { safeUsername },
+            avatarUrl = auth.avatarUrl.ifBlank { currentUser.value.avatarUrl }
+        )
+        currentUser.value = updatedProfile
+        supabaseAccessToken.value = auth.supabaseAccessToken
+        isAuthenticated.value = true
+    }
+
+    fun signOut() {
+        supabaseAccessToken.value = null
+        isAuthenticated.value = false
     }
 }
