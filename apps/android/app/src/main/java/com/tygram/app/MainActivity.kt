@@ -973,12 +973,14 @@ fun FeedScreen(
         }
     }
 
-    val statusText = remember {
+    val shimmerBrush = rememberSharedShimmerBrush()
+    val nativeEngines = remember {
         val rust = runCatching { NativeBridge.getRustEngineStatus() }.getOrDefault("Rust Core Ready")
         val cpp = runCatching { NativeBridge.getCppEngineVersion() }.getOrDefault("C++ Media Ready")
-        val dbMode = if (SupabaseConfig.isLiveConnected) "Supabase Live" else "Disk Cache Active"
-        "$rust • $cpp • $dbMode"
+        "$rust • $cpp"
     }
+    val telemetrySummary = StartupCoordinator.formatTelemetrySummary()
+    val statusText = "$nativeEngines • $telemetrySummary"
 
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "engine_banner") {
@@ -1009,18 +1011,7 @@ fun FeedScreen(
 
         if (hasMorePosts) {
             item(key = "pagination_footer") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 18.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    CircularProgressIndicator(
-                        color = Color(0xFF71767B),
-                        strokeWidth = 2.dp,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
+                ThreadSkeletonCard(shimmerBrush = shimmerBrush)
             }
         }
     }

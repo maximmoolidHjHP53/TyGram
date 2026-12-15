@@ -543,12 +543,32 @@ class TyGramRepository {
             val existingIds = threads.map { it.id }.toSet()
             cachedThreads.filter { it.id !in existingIds }.forEach { threads.add(it) }
         }
+        // Record exact cold-start TTID & disk cache age
+        StartupCoordinator.recordHydrationComplete(context)
+
+        // Stale-While-Revalidate: silently refresh from Supabase if TTL (>5m) expired
+        if (StartupCoordinator.isCacheStale(context) && SupabaseConfig.isLiveConnected) {
+            repoScope.launch {
+                StartupCoordinator.isRevalidating = true
+                val remoteThreads = SupabaseRemoteClient.fetchLatestThreads()
+                if (remoteThreads.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        val existingIds = threads.map { it.id }.toSet()
+                        remoteThreads.filter { it.id !in existingIds }.forEach { threads.add(0, it) }
+                    }
+                    LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
+                }
+                StartupCoordinator.updateCacheAge(context)
+                StartupCoordinator.isRevalidating = false
+            }
+        }
     }
 
     fun persistToCache(context: Context) {
         repoScope.launch {
             LocalDiskCacheStore.saveProfileCache(context, currentUser.value, isAuthenticated.value)
             LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
+            StartupCoordinator.updateCacheAge(context)
         }
     }
 }
