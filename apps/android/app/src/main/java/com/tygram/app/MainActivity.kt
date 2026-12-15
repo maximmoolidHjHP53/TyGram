@@ -31,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -96,6 +97,7 @@ fun TyGramMainApp() {
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
         MainTabsScaffold(
             repo = repo,
+            onOpenFollowConnections = { uid, tab -> pushRoute(AppRoute.FollowConnections(uid, tab)) },
             currentUser = currentUser,
             userSettings = userSettings,
             selectedTab = selectedTab,
@@ -130,6 +132,7 @@ fun TyGramMainApp() {
                                 onBack = { popRoute() },
                                 onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
                                 onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                                onOpenFollowConnections = { uid, tab -> pushRoute(AppRoute.FollowConnections(uid, tab)) },
                                 onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
@@ -151,6 +154,7 @@ fun TyGramMainApp() {
                                 onEditProfile = { showEditProfile = true },
                                 onOpenThread = { pushRoute(AppRoute.ThreadDetail(it.id)) },
                                 onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                                onOpenFollowConnections = { uid, tab -> pushRoute(AppRoute.FollowConnections(uid, tab)) },
                                 onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
@@ -187,6 +191,22 @@ fun TyGramMainApp() {
                             replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
                             onBack = { popRoute() }
                         )
+                    }
+                    is AppRoute.FollowConnections -> {
+                        val targetProfile = repo.getProfileById(route.userId)
+                        if (targetProfile != null) {
+                            FollowersFollowingScreen(
+                                profile = targetProfile,
+                                initialTab = route.initialTab,
+                                followers = repo.getFollowersList(targetProfile.id),
+                                following = repo.getFollowingList(targetProfile.id),
+                                currentUserId = currentUser.id,
+                                followingIds = repo.followingUserIds,
+                                onToggleFollow = { repo.toggleFollow(it) },
+                                onOpenUser = { pushRoute(AppRoute.UserProfile(it)) },
+                                onBack = { popRoute() }
+                            )
+                        }
                     }
                     is AppRoute.Security -> SecurityInfoScreen(profile = currentUser, onBack = { popRoute() })
                     else -> {}
@@ -263,6 +283,7 @@ fun TyGramMainApp() {
 @Composable
 fun MainTabsScaffold(
     repo: TyGramRepository,
+    onOpenFollowConnections: (String, Int) -> Unit = { _, _ -> },
     currentUser: ProfileRow,
     userSettings: UserSettingsRow,
     selectedTab: Int,
@@ -388,6 +409,7 @@ fun MainTabsScaffold(
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = onOpenThread,
                     onOpenUser = onOpenUser,
+                    onOpenFollowConnections = { uid, tab -> pushRoute(AppRoute.FollowConnections(uid, tab)) },
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) },
@@ -399,6 +421,7 @@ fun MainTabsScaffold(
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = onOpenThread,
                     onOpenUser = onOpenUser,
+                    onOpenFollowConnections = { uid, tab -> pushRoute(AppRoute.FollowConnections(uid, tab)) },
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) },
@@ -411,11 +434,13 @@ fun MainTabsScaffold(
                 )
                 4 -> ProfileScreen(
                     profile = currentUser,
+                    onOpenFollowConnections = onOpenFollowConnections,
                     onEditProfileClick = onOpenEditProfile,
                     userThreads = repo.threads.filter { it.authorId == currentUser.id },
                     hideLikeCounts = userSettings.hideLikeCounts,
                     onOpenThread = onOpenThread,
                     onOpenUser = onOpenUser,
+                    onOpenFollowConnections = { uid, tab -> pushRoute(AppRoute.FollowConnections(uid, tab)) },
                     onReplyClick = onReplyClick,
                     onToggleLike = { repo.toggleLike(it) },
                     onToggleRepost = { repo.toggleRepost(it) },
@@ -1265,6 +1290,7 @@ fun InboxScreen(
 @Composable
 fun ProfileScreen(
     profile: ProfileRow,
+    onOpenFollowConnections: (String, Int) -> Unit = { _, _ -> },
     onEditProfileClick: () -> Unit = {},
     userThreads: List<ThreadRowModel>,
     hideLikeCounts: Boolean,
@@ -1302,11 +1328,21 @@ fun ProfileScreen(
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(profile.bio, color = Color(0xFFE7E9EA), style = MaterialTheme.typography.bodyLarge)
                 Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "${profile.followersCount} followers • ${profile.threadsCount} threads",
-                    color = Color(0xFF71767B),
-                    style = MaterialTheme.typography.labelMedium
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${profile.followersCount} followers",
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.clickable { onOpenFollowConnections(profile.id, 0) }
+                    )
+                    Text(
+                        text = "  •  ${profile.threadsCount} threads",
+                        color = Color(0xFF71767B),
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
                 Spacer(modifier = Modifier.height(14.dp))
                 OutlinedButton(
                     onClick = { onEditProfileClick() },

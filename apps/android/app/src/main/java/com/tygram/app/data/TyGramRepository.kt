@@ -441,4 +441,22 @@ class TyGramRepository {
             savedSearches.add(0, clean)
         }
     }
+
+    fun getFollowersList(userId: String): List<ProfileRow> {
+        val known = (listOf(currentUser.value) + threads.map { it.author } + notifications.map { it.actor })
+            .distinctBy { it.id }
+            .filter { it.id != userId && it.id !in blockedUserIds }
+        return known
+    }
+
+    fun getFollowingList(userId: String): List<ProfileRow> {
+        val all = (listOf(currentUser.value) + threads.map { it.author } + notifications.map { it.actor })
+            .distinctBy { it.id }
+            .filter { it.id !in blockedUserIds }
+        return if (userId == currentUser.value.id) {
+            all.filter { it.id in followingUserIds }
+        } else {
+            all.filter { it.id != userId }
+        }
+    }
 }

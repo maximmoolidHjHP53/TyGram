@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tygram.app.data.*
@@ -23,6 +24,7 @@ sealed class AppRoute {
     data object MainTabs : AppRoute()
     data class ThreadDetail(val threadId: String) : AppRoute()
     data class UserProfile(val userId: String) : AppRoute()
+    data class FollowConnections(val userId: String, val initialTab: Int = 0) : AppRoute()
     data object Settings : AppRoute()
     data object Activity : AppRoute()
     data object Security : AppRoute()
@@ -41,6 +43,7 @@ fun OtherUserProfileScreen(
     onEditProfile: () -> Unit,
     onOpenThread: (ThreadRowModel) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenFollowConnections: (String, Int) -> Unit = { _, _ -> },
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
@@ -97,11 +100,21 @@ fun OtherUserProfileScreen(
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "${profile.followersCount + if (isFollowing) 1 else 0} followers • ${userThreads.size} threads",
-                        color = Color(0xFF71767B),
-                        style = MaterialTheme.typography.labelMedium
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "${profile.followersCount + if (isFollowing) 1 else 0} followers",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = TextDecoration.Underline,
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.clickable { onOpenFollowConnections(profile.id, 0) }
+                        )
+                        Text(
+                            text = "  •  ${userThreads.size} threads",
+                            color = Color(0xFF71767B),
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
                     if (isCurrentUser) {
@@ -188,6 +201,7 @@ fun FullThreadConversationScreen(
     onBack: () -> Unit,
     onOpenThread: (ThreadRowModel) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenFollowConnections: (String, Int) -> Unit = { _, _ -> },
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
@@ -304,6 +318,164 @@ fun FullThreadConversationScreen(
                                         onReply = { onReplyClick(subReply) },
                                         onToggleLike = { onToggleLike(subReply.id) },
                                         onToggleRepost = { onToggleRepost(subReply.id) }
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun FollowersFollowingScreen(
+    profile: ProfileRow,
+    initialTab: Int,
+    followers: List<ProfileRow>,
+    following: List<ProfileRow>,
+    currentUserId: String,
+    followingIds: List<String>,
+    onToggleFollow: (String) -> Unit,
+    onOpenUser: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
+    var filterQuery by remember { mutableStateOf("") }
+
+    val activeList = remember(selectedTab, filterQuery, followers.size, following.size, followingIds.size) {
+        val base = if (selectedTab == 0) followers else following
+        if (filterQuery.isBlank()) base
+        else base.filter {
+            it.displayName.contains(filterQuery.trim(), ignoreCase = true) ||
+                it.username.contains(filterQuery.trim().removePrefix("@"), ignoreCase = true)
+        }
+    }
+
+    Scaffold(
+        containerColor = Color(0xFF000000),
+        topBar = {
+            Column {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF000000), titleContentColor = Color.White),
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(painter = painterResource(id = R.drawable.ic_back), contentDescription = "Back", tint = Color.White)
+                        }
+                    },
+                    title = { Text("@${profile.username}", style = MaterialTheme.typography.titleLarge) }
+                )
+
+                // Followers / Following Tabs with Pure White Underline Indicator
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    listOf(
+                        "Followers (${profile.followersCount})",
+                        "Following (${following.size})"
+                    ).forEachIndexed { idx, tabTitle ->
+                        val isSelected = selectedTab == idx
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable { selectedTab = idx }
+                                .padding(top = 10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = tabTitle,
+                                color = if (isSelected) Color.White else Color(0xFF71767B),
+                                fontSize = 14.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(if (isSelected) Color.White else Color(0xFF2F3336))
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            OutlinedTextField(
+                value = filterQuery,
+                onValueChange = { filterQuery = it },
+                placeholder = { Text("Search ${if (selectedTab == 0) "followers" else "following"}...", color = Color(0xFF71767B)) },
+                singleLine = true,
+                shape = RoundedCornerShape(16.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = Color(0xFF38BDF8),
+                    unfocusedBorderColor = Color(0xFF2F3336),
+                    focusedContainerColor = Color(0xFF16181C),
+                    unfocusedContainerColor = Color(0xFF16181C)
+                ),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)
+            )
+
+            if (activeList.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (selectedTab == 0) "No matching followers" else "Not following anyone matching query",
+                        color = Color(0xFF71767B),
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                }
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxSize()) {
+                    items(activeList, key = { it.id }) { person ->
+                        val isFollowingPerson = person.id in followingIds
+                        val isSelf = person.id == currentUserId
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenUser(person.id) }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircleAvatar(
+                                initial = person.displayName.take(1),
+                                sizeDp = 44,
+                                bgColor = Color(0xFF1D9BF0),
+                                avatarUrl = person.avatarUrl
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(person.displayName, color = Color.White, style = MaterialTheme.typography.titleMedium)
+                                    if (person.isVerified) {
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Icon(painter = painterResource(id = R.drawable.ic_verified), contentDescription = "Verified", tint = Color.Unspecified, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                                Text("@${person.username}", color = Color(0xFF71767B), fontSize = 13.sp)
+                                if (person.bio.isNotBlank()) {
+                                    Text(person.bio, color = Color(0xFFD1D5DB), fontSize = 13.sp, maxLines = 1)
+                                }
+                            }
+                            if (!isSelf) {
+                                Button(
+                                    onClick = { onToggleFollow(person.id) },
+                                    shape = RoundedCornerShape(18.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (isFollowingPerson) Color(0xFF1F232B) else Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = if (isFollowingPerson) "Following" else "Follow",
+                                        color = if (isFollowingPerson) Color.White else Color.Black,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
