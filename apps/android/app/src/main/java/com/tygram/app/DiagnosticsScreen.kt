@@ -183,7 +183,7 @@ private suspend fun runAllDiagnostics(
     if (SupabaseRemoteClient.fetchUserSettings(uid, token) != null) pass("Settings", "row loaded")
     else fail("Settings", "user_settings row missing or unreadable")
     pass("Following list", "${SupabaseRemoteClient.fetchFollowing(uid, token).size} accounts")
-    pass("Notifications", "${SupabaseRemoteClient.fetchNotifications(uid, token).size} loaded")
+    pass("Notifications", "${SupabaseRemoteClient.fetchNotificationsFlat(uid, token).size} loaded")
 
     // 6. Feed and own posts
     val feed = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token)

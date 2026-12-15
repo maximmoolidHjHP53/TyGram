@@ -605,9 +605,8 @@ fun MainTabsScaffold(
                     onMoreClick = onMoreClick,
                     onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                 )
-                3 -> InboxScreen(
-                    items = repo.notifications,
-                    followingIds = repo.followingUserIds,
+                3 -> DetailedInboxScreen(
+                    repo = repo,
                     onOpenUser = onOpenUser,
                     onOpenThreadId = { tid -> repo.threads.find { it.id == tid }?.let { onOpenThread(it) } }
                 )

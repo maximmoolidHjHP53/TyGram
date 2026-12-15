@@ -763,6 +763,73 @@ object SupabaseRemoteClient {
         }
     }
 
+    /** Notifications without nested embedding. Snippet = text of the thread the notification points at. */
+    suspend fun fetchNotificationsFlat(userId: String, accessToken: String?): List<NotificationRow> {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val notifArr = getJsonArray("notifications?select=*&recipient_id=eq.$userId&order=created_at.desc&limit=80", accessToken)
+                    ?: return@runCatching emptyList<NotificationRow>()
+                if (notifArr.length() == 0) return@runCatching emptyList<NotificationRow>()
+
+                val actorIds = (0 until notifArr.length()).map { notifArr.getJSONObject(it).getString("actor_id") }.distinct()
+                val threadIds = (0 until notifArr.length()).mapNotNull {
+                    notifArr.getJSONObject(it).optString("thread_id").takeIf { s -> s.isNotBlank() && s != "null" }
+                }.distinct()
+
+                val profilesArr = getJsonArray("profiles?select=*&id=in.(${actorIds.joinToString(",")})", accessToken)
+                    ?: return@runCatching emptyList<NotificationRow>()
+                val profiles = HashMap<String, ProfileRow>()
+                for (i in 0 until profilesArr.length()) {
+                    val p = parseProfileJson(profilesArr.getJSONObject(i))
+                    profiles[p.id] = p
+                }
+
+                val snippets = HashMap<String, String>()
+                if (threadIds.isNotEmpty()) {
+                    val tArr = getJsonArray("threads?select=id,content&id=in.(${threadIds.joinToString(",")})", accessToken)
+                        ?: return@runCatching emptyList<NotificationRow>()
+                    for (i in 0 until tArr.length()) {
+                        val t = tArr.getJSONObject(i)
+                        snippets[t.getString("id")] = t.optString("content")
+                    }
+                }
+
+                (0 until notifArr.length()).map { i ->
+                    val o = notifArr.getJSONObject(i)
+                    val actorId = o.getString("actor_id")
+                    val tid = o.optString("thread_id").takeIf { it.isNotBlank() && it != "null" }
+                    NotificationRow(
+                        id = o.getString("id"),
+                        recipientId = userId,
+                        actor = profiles[actorId] ?: ProfileRow(id = actorId, username = "user", displayName = "User"),
+                        type = o.getString("type"),
+                        threadId = tid,
+                        snippet = if (tid != null) snippets[tid].orEmpty() else "",
+                        isRead = o.optBoolean("is_read", false),
+                        timeAgo = formatRelativeTime(o.optString("created_at"))
+                    )
+                }
+            }.getOrDefault(emptyList())
+        }
+    }
+
+    /** Accounts that follow userId. */
+    suspend fun fetchFollowersFlat(userId: String, accessToken: String?): List<ProfileRow> {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return emptyList()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val fArr = getJsonArray("follows?select=follower_id,status,created_at&following_id=eq.$userId&order=created_at.desc&limit=300", accessToken)
+                    ?: return@runCatching emptyList<ProfileRow>()
+                if (fArr.length() == 0) return@runCatching emptyList<ProfileRow>()
+                val ids = (0 until fArr.length()).map { fArr.getJSONObject(it).getString("follower_id") }.distinct()
+                val pArr = getJsonArray("profiles?select=*&id=in.(${ids.joinToString(",")})", accessToken)
+                    ?: return@runCatching emptyList<ProfileRow>()
+                (0 until pArr.length()).map { parseProfileJson(pArr.getJSONObject(it)) }
+            }.getOrDefault(emptyList())
+        }
+    }
+
     suspend fun fetchNotifications(userId: String, accessToken: String?): List<NotificationRow> {
         if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return emptyList()
         return withContext(Dispatchers.IO) {

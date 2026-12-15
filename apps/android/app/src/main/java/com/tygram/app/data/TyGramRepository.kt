@@ -190,7 +190,7 @@ class TyGramRepository {
                 }
             }
         }
-        val liveNotifs = SupabaseRemoteClient.fetchNotifications(uid, token)
+        val liveNotifs = SupabaseRemoteClient.fetchNotificationsFlat(uid, token)
 
         withContext(Dispatchers.Main) {
             val prevIds = notifications.map { it.id }.toSet()
@@ -231,6 +231,15 @@ class TyGramRepository {
             }
         }
         StartupCoordinator.isRevalidating = false
+    }
+
+    suspend fun reloadNotifications() {
+        val uid = currentUser.value.id
+        val list = SupabaseRemoteClient.fetchNotificationsFlat(uid, supabaseAccessToken.value)
+        withContext(Dispatchers.Main) {
+            notifications.clear()
+            notifications.addAll(list)
+        }
     }
 
     fun realtimeLive(): Boolean = realtimeEngine.isLiveConnected
