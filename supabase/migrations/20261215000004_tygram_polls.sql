@@ -10,7 +10,7 @@ create table public.thread_polls (
 );
 
 create table public.poll_options (
-    id uuid default uuid_generate_v4() primary key,
+    id uuid default gen_random_uuid() primary key,
     thread_id uuid references public.thread_polls(thread_id) on delete cascade not null,
     option_index int not null,
     label text not null check (char_length(label) >= 1 and char_length(label) <= 100),

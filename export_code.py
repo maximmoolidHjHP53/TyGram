@@ -5,7 +5,7 @@ out_path = "/storage/emulated/0/Download/TyGram_Full_Source_Code.txt"
 
 skip_dirs = {
     ".git", ".gradle", ".cxx", "build", "target",
-    "node_modules", "dist", "venv", "__pycache__", "jniLibs"
+    "node_modules", "dist", "venv", "__pycache__", "jniLibs", ".temp"
 }
 skip_exts = {
     ".so", ".ttf", ".otf", ".png", ".jpg", ".jpeg",

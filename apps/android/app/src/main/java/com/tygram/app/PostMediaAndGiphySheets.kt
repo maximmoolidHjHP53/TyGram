@@ -3,6 +3,8 @@ package com.tygram.app
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -256,8 +258,10 @@ fun GiphyCommentPickerSheet(
     onDismiss: () -> Unit,
     onGifSelected: (String) -> Unit
 ) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val gifLoader = rememberGifImageLoader()
+    val isOnline = remember { isNetworkAvailable(context) }
     var searchQuery by remember { mutableStateOf("") }
     var gifs by remember { mutableStateOf<List<GiphyItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
@@ -309,7 +313,7 @@ fun GiphyCommentPickerSheet(
                 }
             } else if (gifs.isEmpty()) {
                 Box(Modifier.fillMaxWidth().height(240.dp), contentAlignment = Alignment.Center) {
-                    Text("No GIFs found — check internet connection", color = Color(0xFF71767B))
+                    Text(if (!isOnline) "Device is offline — turn on Wi-Fi or mobile data" else "No GIFs matched your search", color = Color(0xFF71767B))
                 }
             } else {
                 LazyVerticalGrid(
@@ -341,18 +345,29 @@ fun GiphyCommentPickerSheet(
     }
 }
 
+private fun isNetworkAvailable(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+    val network = cm.activeNetwork ?: return false
+    val caps = cm.getNetworkCapabilities(network) ?: return false
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}
+
 private fun fetchGiphyGifs(query: String): List<GiphyItem> {
     return runCatching {
         val endpoint = if (query.isBlank()) {
-            "https://api.giphy.com/trending?api_key=$TYGRAM_GIPHY_API_KEY&limit=24&rating=pg-13"
+            "https://api.giphy.com/v1/gifs/trending?api_key=$TYGRAM_GIPHY_API_KEY&limit=24&rating=pg-13"
         } else {
             val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-            "https://api.giphy.com/search?api_key=$TYGRAM_GIPHY_API_KEY&q=$encoded&limit=24&rating=pg-13"
+            "https://api.giphy.com/v1/gifs/search?api_key=$TYGRAM_GIPHY_API_KEY&q=$encoded&limit=24&rating=pg-13"
         }
         val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000
-            readTimeout = 6000
+            requestMethod = "GET"
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("User-Agent", "TyGram-Android/1.0")
+            connectTimeout = 8000
+            readTimeout = 8000
         }
+        if (conn.responseCode !in 200..299) return@runCatching emptyList()
         val jsonStr = conn.inputStream.bufferedReader().use { it.readText() }
         val dataArr = JSONObject(jsonStr).getJSONArray("data")
         val list = mutableListOf<GiphyItem>()
@@ -360,7 +375,7 @@ private fun fetchGiphyGifs(query: String): List<GiphyItem> {
             val obj = dataArr.getJSONObject(i)
             val id = obj.getString("id")
             val images = obj.getJSONObject("images")
-            val fixedWidth = images.getJSONObject("fixed_width")
+            val fixedWidth = images.optJSONObject("fixed_width") ?: images.getJSONObject("original")
             val url = fixedWidth.getString("url")
             list.add(GiphyItem(id = id, previewUrl = url, fullUrl = url))
         }

@@ -9,3 +9,4 @@ backend/edge/dist/
 backend/ai/venv/
 apps/android/app/src/main/jniLibs/
 *.jks
+supabase/.temp/

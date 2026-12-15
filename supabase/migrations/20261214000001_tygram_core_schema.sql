@@ -34,7 +34,7 @@ create table public.user_settings (
 
 -- 3. THREADS TABLE (Supports root posts, nested replies, and quote threads)
 create table public.threads (
-    id uuid default uuid_generate_v4() primary key,
+    id uuid default gen_random_uuid() primary key,
     author_id uuid references public.profiles(id) on delete cascade not null,
     parent_id uuid references public.threads(id) on delete cascade,
     root_id uuid references public.threads(id) on delete cascade,
@@ -52,7 +52,7 @@ create table public.threads (
 
 -- 4. THREAD MEDIA TABLE (Carousel images/videos processed by C++ engine)
 create table public.thread_media (
-    id uuid default uuid_generate_v4() primary key,
+    id uuid default gen_random_uuid() primary key,
     thread_id uuid references public.threads(id) on delete cascade not null,
     media_url text not null,
     media_type text not null check (media_type in ('image', 'video', 'gif')),
@@ -105,7 +105,7 @@ create table public.mutes (
 
 -- 6. INBOX / NOTIFICATIONS TABLE
 create table public.notifications (
-    id uuid default uuid_generate_v4() primary key,
+    id uuid default gen_random_uuid() primary key,
     recipient_id uuid references public.profiles(id) on delete cascade not null,
     actor_id uuid references public.profiles(id) on delete cascade not null,
     type text not null check (type in ('like', 'reply', 'repost', 'quote', 'follow', 'mention')),
