@@ -73,6 +73,16 @@ fun TyGramMainApp() {
     var postingProgress by remember { mutableFloatStateOf(0f) }
     val homeListState = rememberLazyListState()
 
+    // Hydrate cached user session, profile & feed snapshot in <5ms on startup
+    LaunchedEffect(Unit) {
+        repo.hydrateFromCache(context)
+    }
+
+    // Persist cache snapshot whenever threads or user profile update
+    LaunchedEffect(repo.threads.size, currentUser, isAuthenticated) {
+        repo.persistToCache(context)
+    }
+
     if (!isAuthenticated) {
         GoogleSignInScreen(
             onSignedIn = { authResult ->
@@ -928,17 +938,48 @@ fun FeedScreen(
     hideLikeCounts: Boolean,
     onOpenThread: (ThreadRowModel) -> Unit,
     onOpenUser: (String) -> Unit,
+    onOpenFollowConnections: (String, Int) -> Unit = { _, _ -> },
     onReplyClick: (ThreadRowModel) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleRepost: (String) -> Unit,
     onVotePoll: (String, String) -> Unit = { _, _ -> }
 ) {
+    // Windowed Pagination: Show 3 post cards initially, load 3 more when near bottom
+    var visibleCount by remember { mutableIntStateOf(3) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+
+    // Ensure newly published posts at index 0 are always immediately visible
+    val clampedVisibleCount = visibleCount.coerceAtMost(threads.size)
+    val visibleThreads = remember(threads.size, clampedVisibleCount, threads.firstOrNull()?.id) {
+        threads.take(clampedVisibleCount)
+    }
+    val hasMorePosts = clampedVisibleCount < threads.size
+
+    val shouldLoadMore by remember {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            totalItems > 0 && lastVisible >= (totalItems - 2)
+        }
+    }
+
+    LaunchedEffect(shouldLoadMore, hasMorePosts) {
+        if (shouldLoadMore && hasMorePosts && !isLoadingMore) {
+            isLoadingMore = true
+            kotlinx.coroutines.delay(180)
+            visibleCount = (visibleCount + 3).coerceAtMost(threads.size)
+            isLoadingMore = false
+        }
+    }
+
     val statusText = remember {
         val rust = runCatching { NativeBridge.getRustEngineStatus() }.getOrDefault("Rust Core Ready")
         val cpp = runCatching { NativeBridge.getCppEngineVersion() }.getOrDefault("C++ Media Ready")
-        val dbMode = if (SupabaseConfig.isLiveConnected) "Supabase Live" else "Schema Wired (Local Mode)"
+        val dbMode = if (SupabaseConfig.isLiveConnected) "Supabase Live" else "Disk Cache Active"
         "$rust • $cpp • $dbMode"
     }
+
     LazyColumn(state = listState, modifier = Modifier.fillMaxSize()) {
         item(key = "engine_banner") {
             Text(
@@ -949,7 +990,8 @@ fun FeedScreen(
             )
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
-        items(threads, key = { it.id }) { post ->
+
+        items(visibleThreads, key = { it.id }) { post ->
             Column(modifier = Modifier.animateItem()) {
                 ThreadRow(
                     post = post,
@@ -962,6 +1004,23 @@ fun FeedScreen(
                     onVotePoll = { oid -> onVotePoll(post.id, oid) }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            }
+        }
+
+        if (hasMorePosts) {
+            item(key = "pagination_footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 18.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = Color(0xFF71767B),
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }

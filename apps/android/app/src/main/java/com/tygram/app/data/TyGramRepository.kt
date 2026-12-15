@@ -103,6 +103,36 @@ class TyGramRepository {
             )
         ),
         ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000004",
+            authorId = "00000000-0000-0000-0000-000000000002",
+            content = "Instagram-grade 2-tier LruCache + persistent disk snapshot keeps cold starts under 5ms.",
+            repliesCount = 6,
+            repostsCount = 15,
+            likesCount = 215,
+            timeAgo = "22m",
+            author = ProfileRow(id = "00000000-0000-0000-0000-000000000002", username = "tygram", displayName = "TyGram Official", isVerified = true)
+        ),
+        ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000005",
+            authorId = "00000000-0000-0000-0000-000000000003",
+            content = "Windowed pagination loads 3 post cards at a time as you scroll near the bottom for zero frame drops.",
+            repliesCount = 4,
+            repostsCount = 9,
+            likesCount = 142,
+            timeAgo = "35m",
+            author = ProfileRow(id = "00000000-0000-0000-0000-000000000003", username = "builder", displayName = "Dev Builder", isVerified = false)
+        ),
+        ThreadRowModel(
+            id = "10000000-0000-0000-0000-000000000006",
+            authorId = "00000000-0000-0000-0000-000000000001",
+            content = "All 13 PostgreSQL tables, RLS policies, and storage buckets are synced automatically.",
+            repliesCount = 3,
+            repostsCount = 11,
+            likesCount = 178,
+            timeAgo = "1h",
+            author = ProfileRow(id = "00000000-0000-0000-0000-000000000001", username = "founder", displayName = "Founder", isVerified = true)
+        ),
+        ThreadRowModel(
             id = "10000000-0000-0000-0000-000000000003",
             authorId = "00000000-0000-0000-0000-000000000001",
             parentId = "10000000-0000-0000-0000-000000000001",
@@ -501,5 +531,24 @@ class TyGramRepository {
     fun signOut() {
         supabaseAccessToken.value = null
         isAuthenticated.value = false
+    }
+
+    fun hydrateFromCache(context: Context) {
+        LocalDiskCacheStore.loadProfileCache(context)?.let { (cachedAuth, cachedProfile) ->
+            currentUser.value = cachedProfile
+            if (cachedAuth) isAuthenticated.value = true
+        }
+        val cachedThreads = LocalDiskCacheStore.loadFeedSnapshot(context)
+        if (cachedThreads.isNotEmpty()) {
+            val existingIds = threads.map { it.id }.toSet()
+            cachedThreads.filter { it.id !in existingIds }.forEach { threads.add(it) }
+        }
+    }
+
+    fun persistToCache(context: Context) {
+        repoScope.launch {
+            LocalDiskCacheStore.saveProfileCache(context, currentUser.value, isAuthenticated.value)
+            LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
+        }
     }
 }

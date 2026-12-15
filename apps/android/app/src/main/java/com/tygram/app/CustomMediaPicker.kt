@@ -48,6 +48,11 @@ fun loadSampledBitmap(uriString: String, reqSizePx: Int = 256): ImageBitmap? {
             bitmap = null
             return@LaunchedEffect
         }
+        val cacheKey = "${uriString}_$reqSizePx"
+        LocalDiskCacheStore.bitmapMemoryCache.get(cacheKey)?.let { cachedBmp ->
+            bitmap = cachedBmp.asImageBitmap()
+            return@LaunchedEffect
+        }
         bitmap = withContext(Dispatchers.IO) {
             runCatching {
                 val uri = Uri.parse(uriString)
@@ -61,7 +66,7 @@ fun loadSampledBitmap(uriString: String, reqSizePx: Int = 256): ImageBitmap? {
                 }
                 val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
                 context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it, null, decodeOpts)?.asImageBitmap()
+                    BitmapFactory.decodeStream(it, null, decodeOpts)?.also { bmp -> LocalDiskCacheStore.bitmapMemoryCache.put(cacheKey, bmp) }?.asImageBitmap()
                 }
             }.getOrNull()
         }
