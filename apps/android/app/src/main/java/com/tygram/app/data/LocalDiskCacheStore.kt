@@ -100,7 +100,7 @@ object LocalDiskCacheStore {
         runCatching {
             val obj = JSONObject().apply {
                 put("isAuthenticated", isAuthenticated)
-                put("accessToken", accessToken ?: "")
+                put("accessToken", "")
                 put("id", profile.id)
                 put("username", profile.username)
                 put("displayName", profile.displayName)
@@ -122,23 +122,52 @@ object LocalDiskCacheStore {
             File(cacheDir(context), "feed_snapshot.json").delete()
             File(cacheDir(context), "profile_cache.json").delete()
             File(cacheDir(context), "refresh_token.json").delete()
+            saveRefreshToken(context, null)
         }
+    }
+
+    private const val REFRESH_PREFS = "tygram_secure_session"
+    private const val REFRESH_KEY = "supabase_refresh_token"
+
+    private fun securePrefs(context: Context): android.content.SharedPreferences {
+        val appCtx = context.applicationContext
+        val masterKey = androidx.security.crypto.MasterKey.Builder(appCtx)
+            .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
+            .build()
+        return androidx.security.crypto.EncryptedSharedPreferences.create(
+            appCtx,
+            REFRESH_PREFS,
+            masterKey,
+            androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+        )
     }
 
     fun saveRefreshToken(context: Context, token: String?) {
         runCatching {
-            val file = File(cacheDir(context), "refresh_token.json")
-            if (token.isNullOrBlank()) file.delete()
-            else file.writeText(JSONObject().put("token", token).toString())
+            File(cacheDir(context), "refresh_token.json").delete()
+            val prefs = securePrefs(context)
+            if (token.isNullOrBlank()) prefs.edit().remove(REFRESH_KEY).apply()
+            else prefs.edit().putString(REFRESH_KEY, token).apply()
         }
     }
 
     fun loadRefreshToken(context: Context): String? {
         return runCatching {
-            val file = File(cacheDir(context), "refresh_token.json")
-            if (!file.exists()) null
-            else JSONObject(file.readText()).optString("token").takeIf { it.isNotBlank() }
+            securePrefs(context).getString(REFRESH_KEY, null)?.takeIf { it.isNotBlank() }
+                ?: migrateLegacyRefreshToken(context)
         }.getOrNull()
+    }
+
+    private fun migrateLegacyRefreshToken(context: Context): String? {
+        val file = File(cacheDir(context), "refresh_token.json")
+        if (!file.exists()) return null
+        val token = runCatching {
+            JSONObject(file.readText()).optString("token").takeIf { it.isNotBlank() }
+        }.getOrNull()
+        if (token != null) securePrefs(context).edit().putString(REFRESH_KEY, token).apply()
+        file.delete()
+        return token
     }
 
     fun loadProfileCache(context: Context): Triple<Boolean, ProfileRow, String?>? {

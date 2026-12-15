@@ -646,7 +646,8 @@ class TyGramRepository {
 
     fun hydrateFromCache(context: Context) {
         LocalDiskCacheStore.loadProfileCache(context)?.let { (cachedAuth, cachedProfile, cachedToken) ->
-            if (cachedAuth && cachedProfile.id.isNotBlank() && !cachedToken.isNullOrBlank()) {
+            if (cachedAuth && cachedProfile.id.isNotBlank() &&
+                (!cachedToken.isNullOrBlank() || LocalDiskCacheStore.loadRefreshToken(context) != null)) {
                 currentUser.value = cachedProfile
                 supabaseAccessToken.value = cachedToken
                 supabaseRefreshToken.value = LocalDiskCacheStore.loadRefreshToken(context)
@@ -662,10 +663,11 @@ class TyGramRepository {
         StartupCoordinator.recordHydrationComplete(context)
 
         if (isAuthenticated.value && SupabaseConfig.isLiveConnected) {
-            realtimeEngine.start(supabaseAccessToken.value)
             startSessionRefresher()
             StartupCoordinator.isSocketLive = true
             repoScope.launch {
+                ensureFreshSession()
+                realtimeEngine.start(supabaseAccessToken.value)
                 refreshAllFromSupabase()
                 val snap = withContext(Dispatchers.Main) { threads.toList() }
                 if (snap.isNotEmpty()) {
