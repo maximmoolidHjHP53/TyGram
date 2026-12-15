@@ -531,7 +531,13 @@ class TyGramRepository {
         websiteUrl: String,
         avatarUrl: String = currentUser.value.avatarUrl
     ) {
+        val previous = currentUser.value
         val cleanUser = username.trim().lowercase().replace(Regex("[^a-z0-9_.]"), "")
+        if (cleanUser.isNotEmpty() && cleanUser.length < 3) {
+            android.widget.Toast.makeText(
+                context, "Username must be at least 3 letters, numbers, _ or .", android.widget.Toast.LENGTH_LONG
+            ).show()
+        }
         val updated = currentUser.value.copy(
             displayName = displayName.trim().ifBlank { currentUser.value.displayName },
             username = if (cleanUser.length >= 3) cleanUser else currentUser.value.username,
@@ -563,7 +569,22 @@ class TyGramRepository {
                     }
                 }
             }
-            SupabaseRemoteClient.upsertProfile(updated.copy(avatarUrl = finalAvatarUrl), supabaseAccessToken.value)
+            val code = SupabaseRemoteClient.saveProfileStrict(
+                updated.copy(avatarUrl = finalAvatarUrl), supabaseAccessToken.value
+            )
+            if (code !in 200..299) {
+                val reason = when (code) {
+                    409 -> "@${updated.username} is already taken. Pick another username."
+                    -1 -> "Couldn't reach the server. Check your connection and try again."
+                    else -> "Profile wasn't saved (error $code)."
+                }
+                withContext(Dispatchers.Main) {
+                    if (code == 409) {
+                        currentUser.value = currentUser.value.copy(username = previous.username)
+                    }
+                    android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 

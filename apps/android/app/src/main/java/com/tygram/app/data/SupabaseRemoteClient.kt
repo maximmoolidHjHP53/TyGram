@@ -165,6 +165,12 @@ object SupabaseRemoteClient {
         }.getOrDefault(-1)
     }
 
+    /** Returns the HTTP status: 2xx saved, 409 username taken, -1 no session or network error. */
+    suspend fun saveProfileStrict(profile: ProfileRow, accessToken: String?): Int {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return -1
+        return withContext(Dispatchers.IO) { postProfileRow(profile, accessToken) }
+    }
+
     suspend fun upsertProfile(profile: ProfileRow, accessToken: String?) {
         if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return
         withContext(Dispatchers.IO) {
