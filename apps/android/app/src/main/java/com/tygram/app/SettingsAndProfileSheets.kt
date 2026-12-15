@@ -304,10 +304,11 @@ fun YourActivityScreen(
     reposted: List<ThreadRowModel>,
     replies: List<ThreadRowModel>,
     quotes: List<ThreadRowModel> = emptyList(),
+    saved: List<ThreadRowModel> = emptyList(),
     onBack: () -> Unit
 ) {
     var filter by remember { mutableIntStateOf(0) }
-    val list = when (filter) { 0 -> liked; 1 -> replies; 2 -> reposted; else -> quotes }
+    val list = when (filter) { 0 -> liked; 1 -> replies; 2 -> reposted; 3 -> quotes; else -> saved }
     Scaffold(
         containerColor = Color(0xFF000000),
         topBar = {
@@ -324,7 +325,8 @@ fun YourActivityScreen(
                     "Likes (${liked.size})",
                     "Replies (${replies.size})",
                     "Reposts (${reposted.size})",
-                    "Quotes (${quotes.size})"
+                    "Quotes (${quotes.size})",
+                    "Saved (${saved.size})"
                 ).forEachIndexed { idx, label ->
                     FilterChip(selected = filter == idx, onClick = { filter = idx }, label = { Text(label, fontSize = 12.sp) })
                 }

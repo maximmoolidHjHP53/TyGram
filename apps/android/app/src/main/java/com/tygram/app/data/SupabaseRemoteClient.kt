@@ -313,6 +313,7 @@ object SupabaseRemoteClient {
 
                 val likedIds = fetchViewerLikedThreadIds(currentUserId, accessToken)
                 val repostedIds = fetchViewerRepostedThreadIds(currentUserId, accessToken)
+                val bookmarkedIds = fetchViewerBookmarkedThreadIds(currentUserId, accessToken)
                 val votedOptionIds = fetchViewerPollVoteOptionIds(currentUserId, accessToken)
 
                 val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
@@ -375,6 +376,7 @@ object SupabaseRemoteClient {
                             id = id,
                             authorId = authorId,
                             parentId = row.optString("parent_id").takeIf { it.isNotBlank() && it != "null" },
+                            quoteThreadId = row.optString("quote_thread_id").takeIf { it.isNotBlank() && it != "null" },
                             content = row.getString("content"),
                             repliesCount = row.optInt("replies_count", 0),
                             repostsCount = row.optInt("reposts_count", 0),
@@ -383,6 +385,7 @@ object SupabaseRemoteClient {
                             author = author,
                             isLikedByMe = id in likedIds,
                             isRepostedByMe = id in repostedIds,
+                            isBookmarkedByMe = id in bookmarkedIds,
                             poll = parsedPoll,
                             mediaPaths = photoUrls,
                             gifUrl = gifUrl
@@ -712,6 +715,51 @@ object SupabaseRemoteClient {
                 } else emptyList()
             }.getOrDefault(emptyList())
         }
+    }
+
+
+    suspend fun syncBookmark(userId: String, threadId: String, isBookmarked: Boolean, accessToken: String?) {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (isBookmarked) {
+                    val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREAD_BOOKMARKS}")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        setRequestProperty("apikey", pubKey())
+                        setRequestProperty("Authorization", "Bearer $accessToken")
+                        setRequestProperty("Content-Type", "application/json")
+                        doOutput = true
+                    }
+                    conn.outputStream.use { it.write("""{"user_id":"$userId","thread_id":"$threadId"}""".toByteArray()) }
+                    conn.responseCode
+                } else {
+                    val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREAD_BOOKMARKS}?user_id=eq.$userId&thread_id=eq.$threadId")
+                    val conn = (url.openConnection() as HttpURLConnection).apply {
+                        requestMethod = "DELETE"
+                        setRequestProperty("apikey", pubKey())
+                        setRequestProperty("Authorization", "Bearer $accessToken")
+                    }
+                    conn.responseCode
+                }
+            }
+        }
+    }
+
+    private fun fetchViewerBookmarkedThreadIds(userId: String, accessToken: String?): Set<String> {
+        if (accessToken.isNullOrBlank()) return emptySet()
+        return runCatching {
+            val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREAD_BOOKMARKS}?user_id=eq.$userId&select=thread_id")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                setRequestProperty("apikey", pubKey())
+                setRequestProperty("Authorization", "Bearer $accessToken")
+            }
+            if (conn.responseCode in 200..299) {
+                val arr = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
+                (0 until arr.length()).map { arr.getJSONObject(it).getString("thread_id") }.toSet()
+            } else emptySet()
+        }.getOrDefault(emptySet())
     }
 
     private fun fetchViewerLikedThreadIds(userId: String, accessToken: String?): Set<String> {

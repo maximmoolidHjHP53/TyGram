@@ -701,4 +701,21 @@ class TyGramRepository {
             SupabaseRemoteClient.deleteRemoteBlock(currentUser.value.id, targetUserId, supabaseAccessToken.value)
         }
     }
+
+    fun getFollowingFeedThreads(): List<ThreadRowModel> {
+        return getVisibleRootThreads().filter {
+            it.authorId == currentUser.value.id || it.authorId in followingUserIds
+        }
+    }
+
+    fun toggleBookmark(threadId: String) {
+        val idx = threads.indexOfFirst { it.id == threadId }
+        if (idx == -1) return
+        val item = threads[idx]
+        val nextSaved = !item.isBookmarkedByMe
+        threads[idx] = item.copy(isBookmarkedByMe = nextSaved)
+        repoScope.launch {
+            SupabaseRemoteClient.syncBookmark(currentUser.value.id, threadId, nextSaved, supabaseAccessToken.value)
+        }
+    }
 }

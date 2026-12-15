@@ -20,6 +20,7 @@ object SupabaseConfig {
         const val THREAD_MEDIA = "thread_media"
         const val THREAD_LIKES = "thread_likes"
         const val THREAD_REPOSTS = "thread_reposts"
+        const val THREAD_BOOKMARKS = "thread_bookmarks"
         const val FOLLOWS = "follows"
         const val BLOCKS = "blocks"
         const val MUTES = "mutes"

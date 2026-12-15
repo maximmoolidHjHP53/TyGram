@@ -1,5 +1,6 @@
 package com.tygram.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -214,6 +215,7 @@ fun TyGramMainApp() {
                             reposted = repo.threads.filter { it.isRepostedByMe },
                             replies = repo.threads.filter { it.authorId == currentUser.id && it.parentId != null },
                             quotes = repo.threads.filter { it.authorId == currentUser.id && it.quoteThreadId != null },
+                            saved = repo.threads.filter { it.isBookmarkedByMe },
                             onBack = { popRoute() }
                         )
                     }
@@ -527,6 +529,7 @@ fun MainTabsScaffold(
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
             when (selectedTab) {
                 0 -> FeedScreen(
+                    repo = repo,
                     threads = repo.getVisibleRootThreads(),
                     listState = homeListState,
                     hideLikeCounts = userSettings.hideLikeCounts,
@@ -1036,6 +1039,7 @@ fun CircleAvatar(initial: String, sizeDp: Int, bgColor: Color, avatarUrl: String
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeedScreen(
+    repo: TyGramRepository,
     threads: List<ThreadRowModel>,
     listState: LazyListState = rememberLazyListState(),
     hideLikeCounts: Boolean,
@@ -1052,12 +1056,16 @@ fun FeedScreen(
     var visibleCount by remember { mutableIntStateOf(3) }
     var isLoadingMore by remember { mutableStateOf(false) }
 
-    // Ensure newly published posts at index 0 are always immediately visible
-    val clampedVisibleCount = visibleCount.coerceAtMost(threads.size)
-    val visibleThreads = remember(threads.size, clampedVisibleCount, threads.firstOrNull()?.id) {
-        threads.take(clampedVisibleCount)
+    var feedTab by remember { mutableIntStateOf(0) } // 0 = For you (Rust AI), 1 = Following
+    val activeFeedSource = remember(feedTab, threads.size, repo.followingUserIds.size) {
+        if (feedTab == 0) repo.getRankedForYouThreads() else repo.getFollowingFeedThreads()
     }
-    val hasMorePosts = clampedVisibleCount < threads.size
+
+    val clampedVisibleCount = visibleCount.coerceAtMost(activeFeedSource.size)
+    val visibleThreads = remember(activeFeedSource.size, clampedVisibleCount, activeFeedSource.firstOrNull()?.id, feedTab) {
+        activeFeedSource.take(clampedVisibleCount)
+    }
+    val hasMorePosts = clampedVisibleCount < activeFeedSource.size
 
     val shouldLoadMore by remember {
         derivedStateOf {
@@ -1072,7 +1080,7 @@ fun FeedScreen(
         if (shouldLoadMore && hasMorePosts && !isLoadingMore) {
             isLoadingMore = true
             kotlinx.coroutines.delay(180)
-            visibleCount = (visibleCount + 3).coerceAtMost(threads.size)
+            visibleCount = (visibleCount + 3).coerceAtMost(activeFeedSource.size)
             isLoadingMore = false
         }
     }
@@ -1094,7 +1102,36 @@ fun FeedScreen(
                 color = Color(0xFF71767B),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
             )
-            HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
+            // For you (Rust Ranked) vs Following Switcher
+            Row(modifier = Modifier.fillMaxWidth()) {
+                listOf("For you", "Following").forEachIndexed { idx, label ->
+                    val isSel = feedTab == idx
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable {
+                                feedTab = idx
+                                visibleCount = 3
+                            }
+                            .padding(top = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (isSel) Color.White else Color(0xFF71767B),
+                            fontSize = 14.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (isSel) Color.White else Color(0xFF2F3336))
+                        )
+                    }
+                }
+            }
         }
 
         if (visibleThreads.isEmpty()) {
@@ -1132,7 +1169,10 @@ fun FeedScreen(
                     onToggleLike = { onToggleLike(post.id) },
                     onToggleRepost = { onToggleRepost(post.id) },
                     onVotePoll = { oid -> onVotePoll(post.id, oid) },
-                    onMoreClick = { onMoreClick(post) }
+                    onMoreClick = { onMoreClick(post) },
+                    onToggleBookmark = { repo.toggleBookmark(post.id) },
+                    allThreadsLookup = { qid -> repo.threads.find { it.id == qid } },
+                    onOpenQuotedThread = { qPost -> onOpenThread(qPost) }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
             }
@@ -1603,7 +1643,10 @@ fun ThreadRow(
     onToggleLike: () -> Unit = {},
     onToggleRepost: () -> Unit = {},
     onVotePoll: (String) -> Unit = {},
-    onMoreClick: () -> Unit = {}
+    onMoreClick: () -> Unit = {},
+    onToggleBookmark: () -> Unit = {},
+    allThreadsLookup: ((String) -> ThreadRowModel?)? = null,
+    onOpenQuotedThread: ((ThreadRowModel) -> Unit)? = null
 ) {
     val gifLoader = rememberGifImageLoader()
 
@@ -1702,6 +1745,17 @@ fun ThreadRow(
                 )
             }
 
+            // Embedded Quoted Thread Card
+            if (post.quoteThreadId != null) {
+                val quotedTarget = allThreadsLookup?.invoke(post.quoteThreadId)
+                if (quotedTarget != null) {
+                    QuotedThreadPreviewCard(
+                        quotedPost = quotedTarget,
+                        onClick = { onOpenQuotedThread?.invoke(quotedTarget) }
+                    )
+                }
+            }
+
             // Interactive Animated Poll Card
             if (post.poll != null) {
                 AnimatedThreadPollCard(poll = post.poll, onVoteOption = onVotePoll)
@@ -1709,10 +1763,37 @@ fun ThreadRow(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            Row(horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
-                ActionStat(iconRes = R.drawable.ic_reply, countText = post.repliesCount.toString(), label = "Reply", tint = Color(0xFF8B9096), onClick = onReply)
-                ActionStat(iconRes = R.drawable.ic_repost, countText = post.repostsCount.toString(), label = "Repost", tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF8B9096), onClick = onToggleRepost)
-                AnimatedHeartButton(isLiked = post.isLikedByMe, countText = if (hideLikeCounts) "" else post.likesCount.toString(), onToggleLike = onToggleLike)
+            val rowContext = LocalContext.current
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ActionStat(iconRes = R.drawable.ic_reply, countText = post.repliesCount.toString(), label = "Reply", tint = Color(0xFF8B9096), onClick = onReply)
+                    ActionStat(iconRes = R.drawable.ic_repost, countText = post.repostsCount.toString(), label = "Repost", tint = if (post.isRepostedByMe) Color(0xFF00BA7C) else Color(0xFF8B9096), onClick = onToggleRepost)
+                    AnimatedHeartButton(isLiked = post.isLikedByMe, countText = if (hideLikeCounts) "" else post.likesCount.toString(), onToggleLike = onToggleLike)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        painter = painterResource(id = if (post.isBookmarkedByMe) R.drawable.ic_bookmark_filled else R.drawable.ic_bookmark),
+                        contentDescription = "Save thread",
+                        tint = if (post.isBookmarkedByMe) Color(0xFF1D9BF0) else Color(0xFF8B9096),
+                        modifier = Modifier.size(19.dp).clickable { onToggleBookmark() }
+                    )
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_share),
+                        contentDescription = "Share thread",
+                        tint = Color(0xFF8B9096),
+                        modifier = Modifier.size(19.dp).clickable {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "@${post.author.username} on TyGram: ${post.content}")
+                            }
+                            rowContext.startActivity(Intent.createChooser(sendIntent, "Share thread"))
+                        }
+                    )
+                }
             }
         }
     }
