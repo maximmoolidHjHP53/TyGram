@@ -23,6 +23,7 @@ class TyGramRepository {
 
     val isAuthenticated = mutableStateOf(false)
     val supabaseAccessToken = mutableStateOf<String?>(null)
+    private var hasHydratedInitialCache = false
 
     val currentUser = mutableStateOf(
         ProfileRow(
@@ -133,8 +134,10 @@ class TyGramRepository {
             val prevIds = notifications.map { it.id }.toSet()
             val newlyArrived = if (prevIds.isNotEmpty()) liveNotifs.filter { it.id !in prevIds && !it.isRead } else emptyList()
 
-            threads.clear()
-            threads.addAll(liveThreads)
+            if (liveThreads.isNotEmpty() || !token.isNullOrBlank()) {
+                threads.clear()
+                threads.addAll(liveThreads)
+            }
             notifications.clear()
             notifications.addAll(liveNotifs)
             unreadNotificationsCount.value = liveNotifs.count { !it.isRead }
@@ -561,9 +564,10 @@ class TyGramRepository {
     }
 
     fun hydrateFromCache(context: Context) {
-        LocalDiskCacheStore.loadProfileCache(context)?.let { (cachedAuth, cachedProfile) ->
+        LocalDiskCacheStore.loadProfileCache(context)?.let { (cachedAuth, cachedProfile, cachedToken) ->
             if (cachedAuth && cachedProfile.id.isNotBlank()) {
                 currentUser.value = cachedProfile
+                supabaseAccessToken.value = cachedToken
                 isAuthenticated.value = true
             }
         }
@@ -572,6 +576,7 @@ class TyGramRepository {
             val existingIds = threads.map { it.id }.toSet()
             cachedThreads.filter { it.id !in existingIds }.forEach { threads.add(it) }
         }
+        hasHydratedInitialCache = true
         StartupCoordinator.recordHydrationComplete(context)
 
         if (isAuthenticated.value && SupabaseConfig.isLiveConnected) {
@@ -579,19 +584,28 @@ class TyGramRepository {
             StartupCoordinator.isSocketLive = true
             repoScope.launch {
                 refreshAllFromSupabase()
-                LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
+                val snap = withContext(Dispatchers.Main) { threads.toList() }
+                if (snap.isNotEmpty()) {
+                    LocalDiskCacheStore.saveFeedSnapshot(context, snap)
+                }
                 StartupCoordinator.updateCacheAge(context)
             }
         }
     }
 
     fun persistToCache(context: Context) {
+        if (!hasHydratedInitialCache) return
         val profileSnapshot = currentUser.value
         val authSnapshot = isAuthenticated.value
+        val tokenSnapshot = supabaseAccessToken.value
         val threadsSnapshot = threads.toList()
         repoScope.launch {
-            LocalDiskCacheStore.saveProfileCache(context, profileSnapshot, authSnapshot)
-            LocalDiskCacheStore.saveFeedSnapshot(context, threadsSnapshot)
+            if (profileSnapshot.id.isNotBlank()) {
+                LocalDiskCacheStore.saveProfileCache(context, profileSnapshot, authSnapshot, tokenSnapshot)
+            }
+            if (threadsSnapshot.isNotEmpty()) {
+                LocalDiskCacheStore.saveFeedSnapshot(context, threadsSnapshot)
+            }
             StartupCoordinator.updateCacheAge(context)
         }
     }

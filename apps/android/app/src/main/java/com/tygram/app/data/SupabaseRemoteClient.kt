@@ -340,8 +340,9 @@ object SupabaseRemoteClient {
                         }
                     }
 
-                    // Parse poll
+                    // Parse poll (PostgREST may return JSONObject or 1-element JSONArray)
                     val pollObj = row.optJSONObject("thread_polls")
+                        ?: row.optJSONArray("thread_polls")?.takeIf { it.length() > 0 }?.optJSONObject(0)
                     var parsedPoll: ThreadPoll? = null
                     if (pollObj != null) {
                         val optsJson = pollObj.optJSONArray("poll_options")

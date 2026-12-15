@@ -96,10 +96,11 @@ object LocalDiskCacheStore {
         }.getOrDefault(emptyList())
     }
 
-    fun saveProfileCache(context: Context, profile: ProfileRow, isAuthenticated: Boolean) {
+    fun saveProfileCache(context: Context, profile: ProfileRow, isAuthenticated: Boolean, accessToken: String? = null) {
         runCatching {
             val obj = JSONObject().apply {
                 put("isAuthenticated", isAuthenticated)
+                put("accessToken", accessToken ?: "")
                 put("id", profile.id)
                 put("username", profile.username)
                 put("displayName", profile.displayName)
@@ -116,12 +117,13 @@ object LocalDiskCacheStore {
         }
     }
 
-    fun loadProfileCache(context: Context): Pair<Boolean, ProfileRow>? {
+    fun loadProfileCache(context: Context): Triple<Boolean, ProfileRow, String?>? {
         return runCatching {
             val file = File(cacheDir(context), "profile_cache.json")
             if (!file.exists()) return null
             val o = JSONObject(file.readText())
             val auth = o.optBoolean("isAuthenticated", false)
+            val token = o.optString("accessToken", "").takeIf { it.isNotBlank() }
             val prof = ProfileRow(
                 id = o.getString("id"),
                 username = o.getString("username"),
@@ -135,7 +137,7 @@ object LocalDiskCacheStore {
                 followingCount = o.optInt("followingCount", 0),
                 threadsCount = o.optInt("threadsCount", 0)
             )
-            Pair(auth, prof)
+            Triple(auth, prof, token)
         }.getOrNull()
     }
 }
