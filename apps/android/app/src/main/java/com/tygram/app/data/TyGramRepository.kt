@@ -9,11 +9,16 @@ import androidx.compose.runtime.mutableStateOf
 import com.tygram.app.GoogleAuthResult
 import com.tygram.app.NativeBridge
 import kotlinx.coroutines.*
+import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 
 class TyGramRepository {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var realtimeSyncJob: Job? = null
+    private val realtimeEngine = SupabaseRealtimeEngine { table, eventType, record ->
+        handleRealtimeDelta(table, eventType, record)
+    }
 
     val isAuthenticated = mutableStateOf(false)
     val supabaseAccessToken = mutableStateOf<String?>(null)
@@ -72,6 +77,8 @@ class TyGramRepository {
         settings.value = UserSettingsRow(userId = auth.userId)
         supabaseAccessToken.value = auth.supabaseAccessToken
         isAuthenticated.value = true
+        realtimeEngine.start(auth.supabaseAccessToken)
+        StartupCoordinator.isSocketLive = true
 
         repoScope.launch {
             val remoteProfile = SupabaseRemoteClient.fetchOrCreateProfile(
@@ -119,6 +126,8 @@ class TyGramRepository {
     }
 
     fun signOut() {
+        realtimeEngine.stop()
+        StartupCoordinator.isSocketLive = false
         supabaseAccessToken.value = null
         isAuthenticated.value = false
         threads.clear()
@@ -525,6 +534,8 @@ class TyGramRepository {
         StartupCoordinator.recordHydrationComplete(context)
 
         if (isAuthenticated.value && SupabaseConfig.isLiveConnected) {
+            realtimeEngine.start(supabaseAccessToken.value)
+            StartupCoordinator.isSocketLive = true
             repoScope.launch {
                 refreshAllFromSupabase()
                 LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
@@ -538,6 +549,63 @@ class TyGramRepository {
             LocalDiskCacheStore.saveProfileCache(context, currentUser.value, isAuthenticated.value)
             LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
             StartupCoordinator.updateCacheAge(context)
+        }
+    }
+
+    private suspend fun handleRealtimeDelta(table: String, eventType: String, record: JSONObject) {
+        StartupCoordinator.isSocketLive = realtimeEngine.isLiveConnected
+
+        when (table) {
+            "threads" -> {
+                if (eventType == "UPDATE") {
+                    val tid = record.optString("id")
+                    withContext(Dispatchers.Main) {
+                        val idx = threads.indexOfFirst { it.id == tid }
+                        if (idx != -1) {
+                            threads[idx] = threads[idx].copy(
+                                likesCount = record.optInt("likes_count", threads[idx].likesCount),
+                                repliesCount = record.optInt("replies_count", threads[idx].repliesCount),
+                                repostsCount = record.optInt("reposts_count", threads[idx].repostsCount)
+                            )
+                        }
+                    }
+                } else if (eventType == "DELETE") {
+                    val tid = record.optString("id")
+                    withContext(Dispatchers.Main) {
+                        threads.removeAll { it.id == tid }
+                    }
+                } else if (eventType == "INSERT") {
+                    scheduleDebouncedSync()
+                }
+            }
+            "poll_options" -> {
+                if (eventType == "UPDATE") {
+                    val oid = record.optString("id")
+                    val newVotes = record.optInt("votes_count", -1)
+                    if (newVotes >= 0) {
+                        withContext(Dispatchers.Main) {
+                            for (i in threads.indices) {
+                                val p = threads[i].poll ?: continue
+                                if (p.options.any { it.id == oid }) {
+                                    val updatedOpts = p.options.map { if (it.id == oid) it.copy(votesCount = newVotes) else it }
+                                    threads[i] = threads[i].copy(poll = p.copy(options = updatedOpts))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            "thread_media", "notifications", "profiles" -> {
+                scheduleDebouncedSync()
+            }
+        }
+    }
+
+    private fun scheduleDebouncedSync() {
+        realtimeSyncJob?.cancel()
+        realtimeSyncJob = repoScope.launch {
+            delay(350L)
+            refreshAllFromSupabase()
         }
     }
 }

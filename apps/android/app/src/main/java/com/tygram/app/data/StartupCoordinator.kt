@@ -27,6 +27,7 @@ object StartupCoordinator {
     var coldStartHydrationMs by mutableLongStateOf(0L)
     var cacheAgeSeconds by mutableLongStateOf(-1L)
     var isRevalidating by mutableStateOf(false)
+    var isSocketLive by mutableStateOf(false)
 
     // 5-minute TTL window before cached feed triggers silent background revalidation
     const val CACHE_TTL_MS = 5 * 60 * 1000L
@@ -59,7 +60,11 @@ object StartupCoordinator {
             cacheAgeSeconds < 60L -> "Cache ${cacheAgeSeconds}s old"
             else -> "Cache ${cacheAgeSeconds / 60L}m old"
         }
-        val syncState = if (isRevalidating) "Syncing..." else "SWR Ready"
+        val syncState = when {
+            isRevalidating -> "Syncing..."
+            isSocketLive -> "Realtime Live"
+            else -> "SWR Ready"
+        }
         return "Boot ${coldStartHydrationMs}ms • $ageLabel • $syncState"
     }
 }

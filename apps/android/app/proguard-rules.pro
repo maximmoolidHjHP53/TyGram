@@ -13,3 +13,8 @@
 # Keep Coil Image & Animated GIF Decoders
 -keep class coil.** { *; }
 -dontwarn coil.**
+
+# Keep OkHttp WebSocket classes for Supabase Realtime
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-keep class okhttp3.** { *; }
