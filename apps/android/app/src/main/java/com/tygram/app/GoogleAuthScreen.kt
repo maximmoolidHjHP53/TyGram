@@ -242,16 +242,13 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
             val displayName = googleCred.displayName ?: email.substringBefore("@")
             val avatarUrl = googleCred.profilePictureUri?.toString() ?: ""
 
-            var supabaseToken: String? = null
-            var resolvedUserId = "google_${email.hashCode()}"
-
-            if (SupabaseConfig.isLiveConnected) {
-                val exchange = exchangeGoogleTokenWithSupabase(idToken)
-                if (exchange != null) {
-                    supabaseToken = exchange.first
-                    resolvedUserId = exchange.second
-                }
+            if (!SupabaseConfig.isLiveConnected) {
+                throw IllegalStateException("Supabase is not configured in this build.")
             }
+            val exchange = exchangeGoogleTokenWithSupabase(idToken)
+                ?: throw IllegalStateException("Supabase rejected the Google sign-in.")
+            val supabaseToken: String = exchange.first
+            val resolvedUserId: String = exchange.second
 
             GoogleAuthResult(
                 userId = resolvedUserId,
@@ -265,6 +262,12 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
         }
     }
 }
+
+private fun jwtNonce(idToken: String): String? = runCatching {
+    val payloadPart = idToken.split(".")[1]
+    val decoded = Base64.decode(payloadPart, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    JSONObject(String(decoded, Charsets.UTF_8)).optString("nonce").takeIf { it.isNotBlank() }
+}.getOrNull()
 
 private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Pair<String, String>? {
     return withContext(Dispatchers.IO) {
@@ -282,6 +285,7 @@ private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Pair<Strin
             val payload = JSONObject().apply {
                 put("provider", "google")
                 put("id_token", idToken)
+                jwtNonce(idToken)?.let { put("nonce", it) }
             }.toString()
 
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }

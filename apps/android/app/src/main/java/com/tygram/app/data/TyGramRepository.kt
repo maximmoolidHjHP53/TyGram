@@ -79,6 +79,10 @@ class TyGramRepository {
 
     // Google Sign-In -> Upsert Real Supabase Profile & Sync Live Feed, Settings, Following & Notifications
     fun signInWithGoogle(auth: GoogleAuthResult) {
+        threads.clear()
+        notifications.clear()
+        followingUserIds.clear()
+        appContextForNotifications?.let { LocalDiskCacheStore.clearAll(it) }
         val rawHandle = auth.email.substringBefore("@").lowercase().replace(Regex("[^a-z0-9_.]"), "")
         val safeUsername = if (rawHandle.length >= 3) rawHandle else "user_${auth.userId.takeLast(6)}"
         val initialProfile = ProfileRow(
@@ -134,8 +138,10 @@ class TyGramRepository {
             val prevIds = notifications.map { it.id }.toSet()
             val newlyArrived = if (prevIds.isNotEmpty()) liveNotifs.filter { it.id !in prevIds && !it.isRead } else emptyList()
 
-            if (liveThreads.isNotEmpty() || !token.isNullOrBlank()) {
+            if (liveThreads.isNotEmpty()) {
+                val pending = threads.filter { it.id.startsWith("temp_") }
                 threads.clear()
+                threads.addAll(pending)
                 threads.addAll(liveThreads)
             }
             notifications.clear()
@@ -171,6 +177,7 @@ class TyGramRepository {
 
     fun signOut() {
         realtimeEngine.stop()
+        appContextForNotifications?.let { LocalDiskCacheStore.clearAll(it) }
         StartupCoordinator.isSocketLive = false
         supabaseAccessToken.value = null
         isAuthenticated.value = false
@@ -565,7 +572,7 @@ class TyGramRepository {
 
     fun hydrateFromCache(context: Context) {
         LocalDiskCacheStore.loadProfileCache(context)?.let { (cachedAuth, cachedProfile, cachedToken) ->
-            if (cachedAuth && cachedProfile.id.isNotBlank()) {
+            if (cachedAuth && cachedProfile.id.isNotBlank() && !cachedToken.isNullOrBlank()) {
                 currentUser.value = cachedProfile
                 supabaseAccessToken.value = cachedToken
                 isAuthenticated.value = true
@@ -598,7 +605,7 @@ class TyGramRepository {
         val profileSnapshot = currentUser.value
         val authSnapshot = isAuthenticated.value
         val tokenSnapshot = supabaseAccessToken.value
-        val threadsSnapshot = threads.toList()
+        val threadsSnapshot = threads.filter { !it.id.startsWith("temp_") }.toList()
         repoScope.launch {
             if (profileSnapshot.id.isNotBlank()) {
                 LocalDiskCacheStore.saveProfileCache(context, profileSnapshot, authSnapshot, tokenSnapshot)

@@ -117,6 +117,13 @@ object LocalDiskCacheStore {
         }
     }
 
+    fun clearAll(context: Context) {
+        runCatching {
+            File(cacheDir(context), "feed_snapshot.json").delete()
+            File(cacheDir(context), "profile_cache.json").delete()
+        }
+    }
+
     fun loadProfileCache(context: Context): Triple<Boolean, ProfileRow, String?>? {
         return runCatching {
             val file = File(cacheDir(context), "profile_cache.json")
