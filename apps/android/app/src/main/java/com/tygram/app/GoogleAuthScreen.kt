@@ -47,7 +47,7 @@ data class GoogleAuthResult(
     val email: String,
     val displayName: String,
     val avatarUrl: String,
-    val supabaseAccessToken: String? = null
+    val supabaseAccessToken: String? = null,
     val supabaseRefreshToken: String? = null
 )
 
