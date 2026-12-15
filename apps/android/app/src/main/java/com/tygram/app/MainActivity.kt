@@ -147,7 +147,10 @@ fun TyGramMainApp() {
             val dlActorId = intent?.getStringExtra("deep_link_actor_id")
             if (!dlType.isNullOrBlank()) {
                 intent.removeExtra("deep_link_type")
-                if (!dlThreadId.isNullOrBlank()) {
+                if (dlType == "follow_back_action" && !dlActorId.isNullOrBlank()) {
+                    if (dlActorId !in repo.followingUserIds) repo.toggleFollow(dlActorId)
+                    pushRoute(AppRoute.UserProfile(dlActorId))
+                } else if (!dlThreadId.isNullOrBlank()) {
                     pushRoute(AppRoute.ThreadDetail(dlThreadId))
                 } else if (!dlActorId.isNullOrBlank()) {
                     pushRoute(AppRoute.UserProfile(dlActorId))

@@ -7,20 +7,25 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.*
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.tygram.app.MainActivity
 import com.tygram.app.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Instagram-style Native Android System Notification Engine:
- * - Registers grouped high-priority NotificationChannels (Likes, Replies, Follows, Reposts)
- * - Dispatches real Android status-bar & lock-screen notifications when Realtime events arrive
- * - Respects user's Settings toggles (pushLikes, pushReplies, pushFollows, pushReposts)
- * - Supports deep-link tap navigation straight to the thread or follower's profile
+ * Instagram-Grade Native Android Push Notification Engine:
+ * - Downloads & crops the sender's profile picture into a crisp circular Bitmap (setLargeIcon)
+ * - Falls back to a Material circular avatar with the sender's initial letter when avatarUrl is blank
+ * - Registers 4 high-importance NotificationChannels (Likes, Comments, Follows, Reposts)
+ * - Includes direct tap deep-linking + inline Follow Back / View Thread notification action buttons
  */
 object NativePhoneNotifier {
     private const val CHANNEL_LIKES = "tygram_likes"
@@ -29,7 +34,7 @@ object NativePhoneNotifier {
     private const val CHANNEL_REPOSTS = "tygram_reposts"
     private const val GROUP_KEY_ACTIVITY = "com.tygram.app.ACTIVITY_GROUP"
 
-    private val notifIdGenerator = AtomicInteger(1001)
+    private val notifIdGenerator = AtomicInteger(2001)
     private var channelsInitialized = false
 
     fun ensureChannelsCreated(context: Context) {
@@ -38,16 +43,20 @@ object NativePhoneNotifier {
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             val channels = listOf(
                 NotificationChannel(CHANNEL_LIKES, "Likes", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Alerts when someone likes your thread or reply"
+                    description = "Alerts when someone likes your post or reply"
+                    enableVibration(true)
                 },
                 NotificationChannel(CHANNEL_COMMENTS, "Comments & Replies", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Alerts when someone comments on your post or replies"
+                    description = "Alerts when someone comments on your post"
+                    enableVibration(true)
                 },
                 NotificationChannel(CHANNEL_FOLLOWS, "Followers & Follow-Backs", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "Alerts when someone follows you or follows you back"
+                    enableVibration(true)
                 },
                 NotificationChannel(CHANNEL_REPOSTS, "Reposts & Quotes", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "Alerts when someone reposts or quotes your thread"
+                    description = "Alerts when someone reposts or quotes your post"
+                    enableVibration(true)
                 }
             )
             channels.forEach { nm.createNotificationChannel(it) }
@@ -55,18 +64,18 @@ object NativePhoneNotifier {
         channelsInitialized = true
     }
 
-    fun dispatchSystemNotification(
+    suspend fun dispatchSystemNotification(
         context: Context,
         type: String,
         actorName: String,
         actorUsername: String,
+        actorAvatarUrl: String,
         actorId: String,
         threadId: String?,
         snippet: String,
         isMutualFollowBack: Boolean,
         settings: UserSettingsRow
     ) {
-        // Respect user's Settings toggles
         val isAllowed = when (type) {
             "like" -> settings.pushLikes
             "reply", "mention" -> settings.pushReplies
@@ -76,7 +85,6 @@ object NativePhoneNotifier {
         }
         if (!isAllowed) return
 
-        // Verify Android 13+ POST_NOTIFICATIONS runtime permission
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -87,37 +95,39 @@ object NativePhoneNotifier {
 
         ensureChannelsCreated(context)
 
+        // Fetch & crop sender's circular profile picture on IO thread
+        val circularAvatarBitmap = loadCircularSenderBitmap(actorAvatarUrl, actorName)
+
         val (channelId, smallIconRes, titleText, bodyText) = when (type) {
             "like" -> Quad(
                 CHANNEL_LIKES,
                 R.drawable.ic_like_filled,
-                "New like on TyGram",
-                "$actorName (@$actorUsername) liked your post${if (snippet.isNotBlank()) ": \"$snippet\"" else ""}"
+                "TyGram • $actorName",
+                "liked your post${if (snippet.isNotBlank()) ": \"$snippet\"" else ""}"
             )
             "reply", "mention" -> Quad(
                 CHANNEL_COMMENTS,
                 R.drawable.ic_reply,
-                "$actorName commented on your post",
-                if (snippet.isNotBlank()) "\"$snippet\"" else "@$actorUsername replied to your thread"
+                "TyGram • $actorName",
+                if (snippet.isNotBlank()) "commented: \"$snippet\"" else "commented on your post"
             )
             "follow" -> Quad(
                 CHANNEL_FOLLOWS,
                 R.drawable.ic_nav_profile,
-                if (isMutualFollowBack) "New follow back" else "New follower",
-                if (isMutualFollowBack) "$actorName (@$actorUsername) followed you back"
-                else "$actorName (@$actorUsername) started following you"
+                "TyGram • $actorName",
+                if (isMutualFollowBack) "@$actorUsername followed you back" else "@$actorUsername started following you"
             )
             "repost", "quote" -> Quad(
                 CHANNEL_REPOSTS,
                 R.drawable.ic_repost,
-                if (type == "quote") "New quote thread" else "New repost",
-                "$actorName (@$actorUsername) ${if (type == "quote") "quoted" else "reposted"} your thread"
+                "TyGram • $actorName",
+                if (type == "quote") "quoted your post: \"$snippet\"" else "reposted your post"
             )
             else -> Quad(
                 CHANNEL_COMMENTS,
                 R.drawable.ic_bell,
-                "TyGram Activity",
-                "$actorName interacted with you"
+                "TyGram • $actorName",
+                "interacted with your profile"
             )
         }
 
@@ -136,21 +146,83 @@ object NativePhoneNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, channelId)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(smallIconRes)
+            .setLargeIcon(circularAvatarBitmap)
             .setContentTitle(titleText)
             .setContentText(bodyText)
+            .setSubText("@$actorUsername")
             .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setCategory(NotificationCompat.CATEGORY_SOCIAL)
             .setGroup(GROUP_KEY_ACTIVITY)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
-            .build()
+
+        // Add Instagram-style Action Button inside Notification Shade
+        if (type == "follow" && !isMutualFollowBack) {
+            val followBackIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("deep_link_type", "follow_back_action")
+                putExtra("deep_link_actor_id", actorId)
+            }
+            val followBackPi = PendingIntent.getActivity(
+                context,
+                reqCode + 50000,
+                followBackIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(R.drawable.ic_nav_profile, "Follow back", followBackPi)
+        } else if (!threadId.isNullOrBlank()) {
+            builder.addAction(R.drawable.ic_reply, "Reply", pendingIntent)
+        }
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(reqCode, notification)
+            NotificationManagerCompat.from(context).notify(reqCode, builder.build())
         }
+    }
+
+    private suspend fun loadCircularSenderBitmap(avatarUrl: String, displayName: String): Bitmap {
+        val sizePx = 144
+        val rawBitmap = if (avatarUrl.startsWith("http://") || avatarUrl.startsWith("https://")) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL(avatarUrl).openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 5000
+                        readTimeout = 5000
+                    }
+                    conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                }.getOrNull()
+            }
+        } else null
+
+        val output = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        if (rawBitmap != null) {
+            val rect = Rect(0, 0, sizePx, sizePx)
+            canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            canvas.drawBitmap(rawBitmap, null, rect, paint)
+            rawBitmap.recycle()
+        } else {
+            // Crisp circular initial avatar fallback
+            paint.color = Color.parseColor("#1D9BF0")
+            canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
+
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 58f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textAlign = Paint.Align.CENTER
+            }
+            val initial = displayName.trim().take(1).uppercase().ifBlank { "T" }
+            val yPos = (canvas.height / 2f) - ((textPaint.descent() + textPaint.ascent()) / 2f)
+            canvas.drawText(initial, canvas.width / 2f, yPos, textPaint)
+        }
+        return output
     }
 
     private data class Quad(val channel: String, val icon: Int, val title: String, val body: String)

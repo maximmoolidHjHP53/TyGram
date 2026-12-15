@@ -13,6 +13,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -169,6 +171,8 @@ fun FullSettingsScreen(
     onBack: () -> Unit
 ) {
     var showLogoutDialog by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
     Scaffold(
         containerColor = Color(0xFF000000),
@@ -215,6 +219,27 @@ fun FullSettingsScreen(
             SettingsSwitchRow(R.drawable.ic_bell, "New followers", "Notify when someone starts following your profile", settings.pushFollows) {
                 onUpdateSettings(settings.copy(pushFollows = it))
             }
+            SettingsNavRow(
+                iconRes = R.drawable.ic_bell,
+                title = "Send test push notification",
+                subtitle = "Preview a live Android lock-screen banner with your circular avatar",
+                onClick = {
+                    scope.launch {
+                        NativePhoneNotifier.dispatchSystemNotification(
+                            context = context,
+                            type = "follow",
+                            actorName = profile.displayName,
+                            actorUsername = profile.username,
+                            actorAvatarUrl = profile.avatarUrl,
+                            actorId = profile.id,
+                            threadId = null,
+                            snippet = "",
+                            isMutualFollowBack = true,
+                            settings = settings
+                        )
+                    }
+                }
+            )
 
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336), modifier = Modifier.padding(vertical = 12.dp))
 

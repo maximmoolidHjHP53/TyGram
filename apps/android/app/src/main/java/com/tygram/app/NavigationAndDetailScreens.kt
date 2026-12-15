@@ -92,7 +92,7 @@ fun OtherUserProfileScreen(
                             }
                             Text("@${profile.username}", color = Color(0xFF71767B), style = MaterialTheme.typography.bodyLarge)
                         }
-                        CircleAvatar(initial = profile.displayName.take(1), sizeDp = 64, bgColor = Color(0xFF1D9BF0))
+                        CircleAvatar(initial = profile.displayName.take(1), sizeDp = 64, bgColor = Color(0xFF1D9BF0), avatarUrl = profile.avatarUrl)
                     }
 
                     if (profile.bio.isNotBlank()) {
@@ -238,7 +238,7 @@ fun FullThreadConversationScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 32, bgColor = Color(0xFF2563EB))
+                        CircleAvatar(initial = currentUser.displayName.take(1), sizeDp = 32, bgColor = Color(0xFF2563EB), avatarUrl = currentUser.avatarUrl)
                         Box(
                             modifier = Modifier
                                 .weight(1f)

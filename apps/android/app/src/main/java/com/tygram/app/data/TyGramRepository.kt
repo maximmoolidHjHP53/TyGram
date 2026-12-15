@@ -130,21 +130,26 @@ class TyGramRepository {
             unreadNotificationsCount.value = liveNotifs.count { !it.isRead }
 
             val ctx = appContextForNotifications
-            if (ctx != null) {
-                newlyArrived.forEach { n ->
-                    val snippetText = n.threadId?.let { tid -> liveThreads.find { it.id == tid }?.content } ?: ""
-                    val isMutual = n.type == "follow" && n.actor.id in followingUserIds
-                    NativePhoneNotifier.dispatchSystemNotification(
-                        context = ctx,
-                        type = n.type,
-                        actorName = n.actor.displayName,
-                        actorUsername = n.actor.username,
-                        actorId = n.actor.id,
-                        threadId = n.threadId,
-                        snippet = snippetText,
-                        isMutualFollowBack = isMutual,
-                        settings = settings.value
-                    )
+            if (ctx != null && newlyArrived.isNotEmpty()) {
+                val settingsSnapshot = settings.value
+                val followingSnapshot = followingUserIds.toSet()
+                repoScope.launch {
+                    newlyArrived.forEach { n ->
+                        val snippetText = n.threadId?.let { tid -> liveThreads.find { it.id == tid }?.content } ?: ""
+                        val isMutual = n.type == "follow" && n.actor.id in followingSnapshot
+                        NativePhoneNotifier.dispatchSystemNotification(
+                            context = ctx,
+                            type = n.type,
+                            actorName = n.actor.displayName,
+                            actorUsername = n.actor.username,
+                            actorAvatarUrl = n.actor.avatarUrl,
+                            actorId = n.actor.id,
+                            threadId = n.threadId,
+                            snippet = snippetText,
+                            isMutualFollowBack = isMutual,
+                            settings = settingsSnapshot
+                        )
+                    }
                 }
             }
         }
