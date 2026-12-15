@@ -256,7 +256,7 @@ fun TyGramMainApp() {
                 profile = currentUser,
                 onDismiss = { showEditProfile = false },
                 onSave = { n, u, b, w, a ->
-                    repo.updateProfile(n, u, b, w, a)
+                    repo.updateProfile(context, n, u, b, w, a)
                     showEditProfile = false
                 }
             )
@@ -993,6 +993,30 @@ fun FeedScreen(
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }
 
+        if (visibleThreads.isEmpty()) {
+            item(key = "empty_live_feed") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 64.dp, horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "No threads yet",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Connected to live Supabase. Tap + below to publish the first thread or poll.",
+                        color = Color(0xFF71767B),
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        }
+
         items(visibleThreads, key = { it.id }) { post ->
             Column(modifier = Modifier.animateItem()) {
                 ThreadRow(
@@ -1032,7 +1056,17 @@ fun SearchScreen(
     var query by remember { mutableStateOf("") }
     val trimmedQuery = query.trim()
 
-    val exactUser = remember(trimmedQuery, repo.threads.size, repo.currentUser.value) {
+    var remoteMatchedUser by remember { mutableStateOf<ProfileRow?>(null) }
+    LaunchedEffect(trimmedQuery) {
+        remoteMatchedUser = if (trimmedQuery.isNotEmpty() && SupabaseConfig.isLiveConnected) {
+            SupabaseRemoteClient.searchUsersRemote(trimmedQuery, repo.supabaseAccessToken.value)
+                .firstOrNull {
+                    val clean = trimmedQuery.removePrefix("@").lowercase()
+                    it.username.lowercase() == clean || it.displayName.lowercase() == clean
+                }
+        } else null
+    }
+    val exactUser = remoteMatchedUser ?: remember(trimmedQuery, repo.threads.size, repo.currentUser.value) {
         repo.findExactUserMatch(trimmedQuery)
     }
 
@@ -1315,6 +1349,16 @@ fun InboxScreen(
     onOpenUser: (String) -> Unit,
     onOpenThreadId: (String) -> Unit
 ) {
+    if (items.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+            Text(
+                text = "No notifications yet",
+                color = Color(0xFF71767B),
+                style = MaterialTheme.typography.bodyLarge
+            )
+        }
+        return
+    }
     LazyColumn(modifier = Modifier.fillMaxSize()) {
         items(items, key = { it.id }) { item ->
             val actionLabel = when (item.type) {
