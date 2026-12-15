@@ -393,6 +393,9 @@ fun MainTabsScaffold(
             }
         },
         bottomBar = {
+            val unreadInboxCount by repo.unreadNotificationsCount
+            val unreadHomeCount by repo.unreadHomeFeedCount
+
             NavigationBar(containerColor = Color(0xFF000000), tonalElevation = 0.dp) {
                 val navItems = listOf(
                     Pair(0, R.drawable.ic_nav_home),
@@ -404,14 +407,74 @@ fun MainTabsScaffold(
                 navItems.forEach { (index, iconRes) ->
                     NavigationBarItem(
                         selected = selectedTab == index,
-                        onClick = { if (index == 2) onOpenNewThread() else onSelectTab(index) },
+                        onClick = {
+                            if (index == 2) {
+                                onOpenNewThread()
+                            } else {
+                                onSelectTab(index)
+                                if (index == 0) repo.clearHomeUnreadIndicator()
+                                if (index == 3) repo.markInboxAsRead()
+                            }
+                        },
                         icon = {
-                            Icon(
-                                painter = painterResource(id = iconRes),
-                                contentDescription = "Tab $index",
-                                tint = if (selectedTab == index && index != 2) Color.White else Color(0xFF71767B),
-                                modifier = Modifier.size(25.dp)
-                            )
+                            Box(
+                                modifier = Modifier.size(34.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = iconRes),
+                                    contentDescription = "Tab $index",
+                                    tint = if (selectedTab == index && index != 2) Color.White else Color(0xFF71767B),
+                                    modifier = Modifier.size(25.dp)
+                                )
+
+                                // Instagram-style Red Unread Count Pill Badge on Inbox Tab
+                                if (index == 3) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = unreadInboxCount > 0,
+                                        enter = scaleIn(animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessMedium)) + fadeIn(),
+                                        exit = scaleOut(animationSpec = tween(150)) + fadeOut(),
+                                        modifier = Modifier.align(Alignment.TopEnd)
+                                    ) {
+                                        val badgeLabel = if (unreadInboxCount > 99) "99+" else unreadInboxCount.toString()
+                                        Box(
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 17.dp, minHeight = 17.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFFF3040))
+                                                .border(1.5.dp, Color(0xFF000000), CircleShape)
+                                                .padding(horizontal = 4.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = badgeLabel,
+                                                color = Color.White,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                lineHeight = 10.sp
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Real-Time New Posts Indicator Dot on Home Tab
+                                if (index == 0) {
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = unreadHomeCount > 0 && selectedTab != 0,
+                                        enter = scaleIn(animationSpec = spring(dampingRatio = 0.55f)) + fadeIn(),
+                                        exit = scaleOut(animationSpec = tween(150)) + fadeOut(),
+                                        modifier = Modifier.align(Alignment.TopEnd).padding(2.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFF1D9BF0))
+                                                .border(1.dp, Color(0xFF000000), CircleShape)
+                                        )
+                                    }
+                                }
+                            }
                         },
                         colors = NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent)
                     )
@@ -1382,7 +1445,12 @@ fun InboxScreen(
                     }
                     Text(item.snippet, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
                 }
-                Text(item.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(item.timeAgo, color = Color(0xFF71767B), style = MaterialTheme.typography.labelMedium)
+                    if (!item.isRead) {
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFF1D9BF0)))
+                    }
+                }
             }
             HorizontalDivider(thickness = 0.5.dp, color = Color(0xFF2F3336))
         }

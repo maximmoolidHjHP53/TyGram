@@ -578,6 +578,25 @@ object SupabaseRemoteClient {
         }
     }
 
+
+    suspend fun markAllNotificationsRead(userId: String, accessToken: String?) {
+        if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.NOTIFICATIONS}?recipient_id=eq.$userId&is_read=eq.false")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "PATCH"
+                    setRequestProperty("apikey", pubKey())
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    setRequestProperty("Content-Type", "application/json")
+                    doOutput = true
+                }
+                conn.outputStream.use { it.write("{\"is_read\":true}".toByteArray()) }
+                conn.responseCode
+            }
+        }
+    }
+
     suspend fun fetchFollowers(userId: String, accessToken: String?): List<ProfileRow> {
         if (!SupabaseConfig.isLiveConnected) return emptyList()
         return withContext(Dispatchers.IO) {

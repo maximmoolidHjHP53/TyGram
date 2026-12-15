@@ -36,6 +36,8 @@ class TyGramRepository {
     // 100% Real Data Lists (Zero Mock Threads, Zero Fake Accounts, Zero Fake Notifications)
     val threads = mutableStateListOf<ThreadRowModel>()
     val notifications = mutableStateListOf<NotificationRow>()
+    val unreadNotificationsCount = mutableStateOf(0)
+    val unreadHomeFeedCount = mutableStateOf(0)
     val blockedUserIds = mutableStateListOf<String>()
     val mutedUserIds = mutableStateListOf<String>()
     val followingUserIds = mutableStateListOf<String>()
@@ -121,6 +123,7 @@ class TyGramRepository {
             threads.addAll(liveThreads)
             notifications.clear()
             notifications.addAll(liveNotifs)
+            unreadNotificationsCount.value = liveNotifs.count { !it.isRead }
         }
         StartupCoordinator.isRevalidating = false
     }
@@ -575,6 +578,13 @@ class TyGramRepository {
                         threads.removeAll { it.id == tid }
                     }
                 } else if (eventType == "INSERT") {
+                    if (record.optString("parent_id").isBlank() || record.optString("parent_id") == "null") {
+                        if (record.optString("author_id") != currentUser.value.id) {
+                            withContext(Dispatchers.Main) {
+                                unreadHomeFeedCount.value = unreadHomeFeedCount.value + 1
+                            }
+                        }
+                    }
                     scheduleDebouncedSync()
                 }
             }
@@ -595,7 +605,15 @@ class TyGramRepository {
                     }
                 }
             }
-            "thread_media", "notifications", "profiles" -> {
+            "notifications" -> {
+                if (eventType == "INSERT" && record.optString("recipient_id") == currentUser.value.id) {
+                    withContext(Dispatchers.Main) {
+                        unreadNotificationsCount.value = unreadNotificationsCount.value + 1
+                    }
+                }
+                scheduleDebouncedSync()
+            }
+            "thread_media", "profiles" -> {
                 scheduleDebouncedSync()
             }
         }
@@ -607,5 +625,25 @@ class TyGramRepository {
             delay(350L)
             refreshAllFromSupabase()
         }
+    }
+
+    fun markInboxAsRead() {
+        unreadNotificationsCount.value = 0
+        for (i in notifications.indices) {
+            if (!notifications[i].isRead) {
+                notifications[i] = notifications[i].copy(isRead = true)
+            }
+        }
+        val uid = currentUser.value.id
+        val token = supabaseAccessToken.value
+        if (uid.isNotBlank()) {
+            repoScope.launch {
+                SupabaseRemoteClient.markAllNotificationsRead(uid, token)
+            }
+        }
+    }
+
+    fun clearHomeUnreadIndicator() {
+        unreadHomeFeedCount.value = 0
     }
 }
