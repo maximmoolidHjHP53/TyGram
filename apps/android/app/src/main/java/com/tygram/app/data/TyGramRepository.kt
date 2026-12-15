@@ -59,11 +59,21 @@ class TyGramRepository {
     }
 
     fun getRankedForYouThreads(): List<ThreadRowModel> {
-        return getVisibleRootThreads().sortedByDescending { post ->
-            val ageMins = if (post.timeAgo == "Just now" || post.timeAgo == "now") 1L
-            else post.timeAgo.filter { it.isDigit() }.toLongOrNull() ?: 10L
-            NativeBridge.safeRankScore(post.likesCount, post.repliesCount, post.repostsCount, ageMins, post.author.isVerified)
+        val visible = getVisibleRootThreads()
+        if (visible.size <= 1) return visible
+        val count = visible.size
+        val likesArr = IntArray(count) { visible[it].likesCount }
+        val repliesArr = IntArray(count) { visible[it].repliesCount }
+        val repostsArr = IntArray(count) { visible[it].repostsCount }
+        val agesArr = LongArray(count) { i ->
+            val t = visible[i].timeAgo
+            if (t == "Just now" || t == "now") 1L else t.filter { it.isDigit() }.toLongOrNull() ?: 10L
         }
+        val verifiedArr = IntArray(count) { if (visible[it].author.isVerified) 1 else 0 }
+        val scores = NativeBridge.safeRankBatch(likesArr, repliesArr, repostsArr, agesArr, verifiedArr)
+        return visible.indices
+            .sortedByDescending { scores[it] }
+            .map { visible[it] }
     }
 
     // Google Sign-In -> Upsert Real Supabase Profile & Sync Live Feed, Settings, Following & Notifications
@@ -576,9 +586,12 @@ class TyGramRepository {
     }
 
     fun persistToCache(context: Context) {
+        val profileSnapshot = currentUser.value
+        val authSnapshot = isAuthenticated.value
+        val threadsSnapshot = threads.toList()
         repoScope.launch {
-            LocalDiskCacheStore.saveProfileCache(context, currentUser.value, isAuthenticated.value)
-            LocalDiskCacheStore.saveFeedSnapshot(context, threads.toList())
+            LocalDiskCacheStore.saveProfileCache(context, profileSnapshot, authSnapshot)
+            LocalDiskCacheStore.saveFeedSnapshot(context, threadsSnapshot)
             StartupCoordinator.updateCacheAge(context)
         }
     }

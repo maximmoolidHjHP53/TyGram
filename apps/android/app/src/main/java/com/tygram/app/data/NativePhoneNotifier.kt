@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.tygram.app.MainActivity
+import com.tygram.app.NativeBridge
 import com.tygram.app.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -202,12 +203,11 @@ object NativePhoneNotifier {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
         if (rawBitmap != null) {
-            val rect = Rect(0, 0, sizePx, sizePx)
-            canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
-            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
-            canvas.drawBitmap(rawBitmap, null, rect, paint)
+            output.recycle()
+            val masked = NativeBridge.cropCircularBitmapNative(rawBitmap, sizePx)
             rawBitmap.recycle()
-        } else {
+            return masked
+                } else {
             // Crisp circular initial avatar fallback
             paint.color = Color.parseColor("#1D9BF0")
             canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
