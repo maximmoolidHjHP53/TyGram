@@ -57,6 +57,11 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     else -> null
 }
 
+private fun sha256Hex(input: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
+
 private fun generateNonce(): String {
     val bytes = ByteArray(16)
     SecureRandom().nextBytes(bytes)
@@ -203,10 +208,11 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
 
         val credentialManager = CredentialManager.create(activity)
         val nonce = generateNonce()
+        var rawNonceForSupabase: String? = nonce
 
         // Tier 1: Direct Sign-In with Google Account Selector Bottom Sheet
         val signInButtonOption = GetSignInWithGoogleOption.Builder(serverClientId)
-            .setNonce(nonce)
+            .setNonce(sha256Hex(nonce))
             .build()
 
         val response = try {
@@ -218,6 +224,7 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
             )
         } catch (e: Exception) {
             if (e is GetCredentialCancellationException) throw e
+            rawNonceForSupabase = null
             // Tier 2 Fallback: Standard Google ID Option (all accounts on device)
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setFilterByAuthorizedAccounts(false)
@@ -246,7 +253,7 @@ private suspend fun launchNativeGoogleAccountSelector(activity: Activity): Resul
             if (!SupabaseConfig.isLiveConnected) {
                 throw IllegalStateException("Supabase is not configured in this build.")
             }
-            val exchange = exchangeGoogleTokenWithSupabase(idToken)
+            val exchange = exchangeGoogleTokenWithSupabase(idToken, rawNonceForSupabase)
                 ?: throw IllegalStateException("Supabase rejected the Google sign-in. ${lastExchangeError.orEmpty()}")
             val supabaseToken: String = exchange.first
             val resolvedUserId: String = exchange.second
@@ -274,7 +281,7 @@ private fun jwtNonce(idToken: String): String? = runCatching {
 
 private var lastExchangeError: String? = null
 
-private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Triple<String, String, String>? {
+private suspend fun exchangeGoogleTokenWithSupabase(idToken: String, rawNonce: String?): Triple<String, String, String>? {
     return withContext(Dispatchers.IO) {
         runCatching {
             val baseUrl = SupabaseConfig.SUPABASE_URL.trimEnd('/')
@@ -290,7 +297,7 @@ private suspend fun exchangeGoogleTokenWithSupabase(idToken: String): Triple<Str
             val payload = JSONObject().apply {
                 put("provider", "google")
                 put("id_token", idToken)
-                jwtNonce(idToken)?.let { put("nonce", it) }
+                rawNonce?.let { put("nonce", it) }
             }.toString()
 
             conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
