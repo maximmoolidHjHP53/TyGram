@@ -120,6 +120,12 @@ fun TyGramMainApp() {
         return
     }
 
+    var diagnosticsDone by remember { mutableStateOf(false) }
+    if (!diagnosticsDone) {
+        DiagnosticsScreen(repo = repo, onContinue = { diagnosticsDone = true })
+        return
+    }
+
     val currentRoute = routeStack.last()
 
     fun pushRoute(route: AppRoute) {

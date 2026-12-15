@@ -233,6 +233,26 @@ class TyGramRepository {
         StartupCoordinator.isRevalidating = false
     }
 
+    fun realtimeLive(): Boolean = realtimeEngine.isLiveConnected
+
+    suspend fun forceRefreshSession(context: Context): String {
+        refreshMutex.lock()
+        try {
+            val rt = supabaseRefreshToken.value ?: return "no refresh token in memory"
+            val pair = SupabaseRemoteClient.refreshSession(rt)
+                ?: return "Supabase rejected the refresh token. Sign out and sign in again."
+            withContext(Dispatchers.Main) {
+                supabaseAccessToken.value = pair.first
+                supabaseRefreshToken.value = pair.second
+            }
+            LocalDiskCacheStore.saveRefreshToken(context, pair.second)
+            realtimeEngine.updateAccessToken(pair.first)
+            return "rotated; new session saved"
+        } finally {
+            refreshMutex.unlock()
+        }
+    }
+
     fun signOut() {
         realtimeEngine.stop()
         appContextForNotifications?.let { LocalDiskCacheStore.clearAll(it) }
