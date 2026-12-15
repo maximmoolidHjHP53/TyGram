@@ -10,3 +10,4 @@ backend/ai/venv/
 apps/android/app/src/main/jniLibs/
 *.jks
 supabase/.temp/
+.follow_fix_backup/
