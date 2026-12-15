@@ -15,6 +15,7 @@ import java.io.FileOutputStream
 
 class TyGramRepository {
     private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    var appContextForNotifications: Context? = null
     private var realtimeSyncJob: Job? = null
     private val realtimeEngine = SupabaseRealtimeEngine { table, eventType, record ->
         handleRealtimeDelta(table, eventType, record)
@@ -119,11 +120,33 @@ class TyGramRepository {
         val liveNotifs = SupabaseRemoteClient.fetchNotifications(uid, token)
 
         withContext(Dispatchers.Main) {
+            val prevIds = notifications.map { it.id }.toSet()
+            val newlyArrived = if (prevIds.isNotEmpty()) liveNotifs.filter { it.id !in prevIds && !it.isRead } else emptyList()
+
             threads.clear()
             threads.addAll(liveThreads)
             notifications.clear()
             notifications.addAll(liveNotifs)
             unreadNotificationsCount.value = liveNotifs.count { !it.isRead }
+
+            val ctx = appContextForNotifications
+            if (ctx != null) {
+                newlyArrived.forEach { n ->
+                    val snippetText = n.threadId?.let { tid -> liveThreads.find { it.id == tid }?.content } ?: ""
+                    val isMutual = n.type == "follow" && n.actor.id in followingUserIds
+                    NativePhoneNotifier.dispatchSystemNotification(
+                        context = ctx,
+                        type = n.type,
+                        actorName = n.actor.displayName,
+                        actorUsername = n.actor.username,
+                        actorId = n.actor.id,
+                        threadId = n.threadId,
+                        snippet = snippetText,
+                        isMutualFollowBack = isMutual,
+                        settings = settings.value
+                    )
+                }
+            }
         }
         StartupCoordinator.isRevalidating = false
     }

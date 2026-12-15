@@ -1,6 +1,12 @@
 package com.tygram.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -76,9 +82,28 @@ fun TyGramMainApp() {
     var postingProgress by remember { mutableFloatStateOf(0f) }
     val homeListState = rememberLazyListState()
 
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
     // Hydrate cached user session, profile & feed snapshot in <5ms on startup
     LaunchedEffect(Unit) {
+        repo.appContextForNotifications = context.applicationContext
+        NativePhoneNotifier.ensureChannelsCreated(context)
         repo.hydrateFromCache(context)
+    }
+
+    // Request Android 13-15 POST_NOTIFICATIONS runtime permission once signed in
+    LaunchedEffect(isAuthenticated) {
+        if (isAuthenticated && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     // Persist cache snapshot whenever threads or user profile update
@@ -112,6 +137,24 @@ fun TyGramMainApp() {
     }
 
     BackHandler(enabled = routeStack.size > 1) { popRoute() }
+
+    LaunchedEffect(isAuthenticated) {
+        if (isAuthenticated) {
+            val activity = context as? ComponentActivity
+            val intent = activity?.intent
+            val dlType = intent?.getStringExtra("deep_link_type")
+            val dlThreadId = intent?.getStringExtra("deep_link_thread_id")
+            val dlActorId = intent?.getStringExtra("deep_link_actor_id")
+            if (!dlType.isNullOrBlank()) {
+                intent.removeExtra("deep_link_type")
+                if (!dlThreadId.isNullOrBlank()) {
+                    pushRoute(AppRoute.ThreadDetail(dlThreadId))
+                } else if (!dlActorId.isNullOrBlank()) {
+                    pushRoute(AppRoute.UserProfile(dlActorId))
+                }
+            }
+        }
+    }
 
     val topDetailRoute = routeStack.lastOrNull { it !is AppRoute.MainTabs }
     var lastRenderedDetail by remember { mutableStateOf<AppRoute?>(null) }
@@ -159,7 +202,7 @@ fun TyGramMainApp() {
                                             onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
-                    onMoreClick = onMoreClick,
+                                onMoreClick = { optionsSheetTarget = it },
                                 onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) }
                             )
                         }
@@ -181,7 +224,7 @@ fun TyGramMainApp() {
                                             onReplyClick = { commentSheetTarget = it },
                                 onToggleLike = { repo.toggleLike(it) },
                                 onToggleRepost = { repo.toggleRepost(it) },
-                    onMoreClick = onMoreClick,
+                                onMoreClick = { optionsSheetTarget = it },
                                 onVotePoll = { tid, oid -> repo.voteOnPoll(tid, oid) },
                                 onBack = { popRoute() }
                             )
@@ -555,6 +598,7 @@ fun MainTabsScaffold(
                 )
                 3 -> InboxScreen(
                     items = repo.notifications,
+                    followingIds = repo.followingUserIds,
                     onOpenUser = onOpenUser,
                     onOpenThreadId = { tid -> repo.threads.find { it.id == tid }?.let { onOpenThread(it) } }
                 )
@@ -1493,6 +1537,7 @@ fun SearchScreen(
 @Composable
 fun InboxScreen(
     items: List<NotificationRow>,
+    followingIds: List<String> = emptyList(),
     onOpenUser: (String) -> Unit,
     onOpenThreadId: (String) -> Unit
 ) {
@@ -1512,7 +1557,7 @@ fun InboxScreen(
                 "like" -> "liked your thread"
                 "reply" -> "replied to you"
                 "repost" -> "reposted your thread"
-                "follow" -> "followed you"
+                "follow" -> if (item.actor.id in followingIds) "followed you back" else "followed you"
                 else -> "interacted with you"
             }
             Row(
