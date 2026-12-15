@@ -157,6 +157,7 @@ class TyGramRepository {
                 supabaseRefreshToken.value = pair.second
             }
             appContextForNotifications?.let { LocalDiskCacheStore.saveRefreshToken(it, pair.second) }
+            realtimeEngine.updateAccessToken(pair.first)
         } finally {
             refreshMutex.unlock()
         }
@@ -165,6 +166,7 @@ class TyGramRepository {
     fun startSessionRefresher() {
         if (refresherStarted) return
         refresherStarted = true
+        realtimeEngine.tokenProvider = { ensureFreshSession(); supabaseAccessToken.value }
         repoScope.launch {
             while (true) {
                 delay(45L * 60L * 1000L)
