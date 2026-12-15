@@ -131,13 +131,13 @@ object LocalDiskCacheStore {
 
     private fun securePrefs(context: Context): android.content.SharedPreferences {
         val appCtx = context.applicationContext
-        val masterKey = androidx.security.crypto.MasterKey.Builder(appCtx)
-            .setKeyScheme(androidx.security.crypto.MasterKey.KeyScheme.AES256_GCM)
-            .build()
+        val masterKeyAlias = androidx.security.crypto.MasterKeys.getOrCreate(
+            androidx.security.crypto.MasterKeys.AES256_GCM_SPEC
+        )
         return androidx.security.crypto.EncryptedSharedPreferences.create(
-            appCtx,
             REFRESH_PREFS,
-            masterKey,
+            masterKeyAlias,
+            appCtx,
             androidx.security.crypto.EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             androidx.security.crypto.EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
         )
