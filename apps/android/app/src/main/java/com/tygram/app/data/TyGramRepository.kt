@@ -182,7 +182,7 @@ class TyGramRepository {
         val token = supabaseAccessToken.value
         StartupCoordinator.isRevalidating = true
 
-        val liveThreads = SupabaseRemoteClient.fetchLiveFeed(uid, token)
+        val liveThreads = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token)
         SupabaseRemoteClient.lastFeedError?.let { err ->
             appContextForNotifications?.let { ctx ->
                 withContext(Dispatchers.Main) {

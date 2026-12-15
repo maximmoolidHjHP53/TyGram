@@ -376,6 +376,135 @@ object SupabaseRemoteClient {
         }
     }
 
+    private fun getJsonArray(path: String, accessToken: String?): JSONArray? {
+        val conn = (URL("${baseUrl()}/rest/v1/$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            setRequestProperty("apikey", pubKey())
+            setRequestProperty("Authorization", authHeader(accessToken))
+            connectTimeout = 8000
+            readTimeout = 8000
+        }
+        val code = conn.responseCode
+        val stream = if (code < 400) conn.inputStream else conn.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        if (code !in 200..299) {
+            lastFeedError = "HTTP $code: ${body.take(300)}"
+            return null
+        }
+        return JSONArray(body)
+    }
+
+    /** Feed without nested embedding: separate plain queries joined in the app. */
+    suspend fun fetchLiveFeedFlat(currentUserId: String, accessToken: String?): List<ThreadRowModel> {
+        if (!SupabaseConfig.isLiveConnected) return emptyList()
+        return withContext(Dispatchers.IO) {
+            lastFeedError = null
+            runCatching {
+                val threadsArr = getJsonArray("threads?select=*&order=created_at.desc&limit=50", accessToken)
+                    ?: return@runCatching emptyList<ThreadRowModel>()
+                if (threadsArr.length() == 0) return@runCatching emptyList<ThreadRowModel>()
+
+                val threadIds = (0 until threadsArr.length()).map { threadsArr.getJSONObject(it).getString("id") }
+                val authorIds = (0 until threadsArr.length())
+                    .map { threadsArr.getJSONObject(it).getString("author_id") }.distinct()
+                val idList = threadIds.joinToString(",")
+                val authorList = authorIds.joinToString(",")
+
+                val profilesArr = getJsonArray("profiles?select=*&id=in.($authorList)", accessToken)
+                    ?: return@runCatching emptyList<ThreadRowModel>()
+                val mediaArr = getJsonArray("thread_media?select=*&thread_id=in.($idList)&order=position.asc", accessToken)
+                    ?: return@runCatching emptyList<ThreadRowModel>()
+                val pollsArr = getJsonArray("thread_polls?select=*&thread_id=in.($idList)", accessToken)
+                    ?: return@runCatching emptyList<ThreadRowModel>()
+                val optsArr = getJsonArray("poll_options?select=*&thread_id=in.($idList)&order=option_index.asc", accessToken)
+                    ?: return@runCatching emptyList<ThreadRowModel>()
+
+                val profiles = HashMap<String, ProfileRow>()
+                for (i in 0 until profilesArr.length()) {
+                    val p = parseProfileJson(profilesArr.getJSONObject(i))
+                    profiles[p.id] = p
+                }
+
+                val mediaByThread = HashMap<String, MutableList<String>>()
+                val gifByThread = HashMap<String, String>()
+                for (i in 0 until mediaArr.length()) {
+                    val m = mediaArr.getJSONObject(i)
+                    val tid = m.getString("thread_id")
+                    if (m.optString("media_type") == "gif") gifByThread[tid] = m.optString("media_url")
+                    else mediaByThread.getOrPut(tid) { mutableListOf() }.add(m.optString("media_url"))
+                }
+
+                val pollByThread = HashMap<String, JSONObject>()
+                for (i in 0 until pollsArr.length()) {
+                    val p = pollsArr.getJSONObject(i)
+                    pollByThread[p.getString("thread_id")] = p
+                }
+                val optsByThread = HashMap<String, MutableList<JSONObject>>()
+                for (i in 0 until optsArr.length()) {
+                    val o = optsArr.getJSONObject(i)
+                    optsByThread.getOrPut(o.getString("thread_id")) { mutableListOf() }.add(o)
+                }
+
+                val likedIds = fetchViewerLikedThreadIds(currentUserId, accessToken)
+                val repostedIds = fetchViewerRepostedThreadIds(currentUserId, accessToken)
+                val bookmarkedIds = fetchViewerBookmarkedThreadIds(currentUserId, accessToken)
+                val votedOptionIds = fetchViewerPollVoteOptionIds(currentUserId, accessToken)
+
+                val out = mutableListOf<ThreadRowModel>()
+                for (i in 0 until threadsArr.length()) {
+                    val row = threadsArr.getJSONObject(i)
+                    val id = row.getString("id")
+                    val authorId = row.getString("author_id")
+                    val author = profiles[authorId]
+                        ?: ProfileRow(id = authorId, username = "user", displayName = "TyGram User")
+
+                    var parsedPoll: ThreadPoll? = null
+                    val pr = pollByThread[id]
+                    if (pr != null) {
+                        val selected = mutableSetOf<String>()
+                        val opts = (optsByThread[id] ?: emptyList<JSONObject>())
+                            .sortedBy { it.optInt("option_index") }
+                            .map { o ->
+                                val oid = o.getString("id")
+                                if (oid in votedOptionIds) selected.add(oid)
+                                PollOption(id = oid, label = o.getString("label"), votesCount = o.optInt("votes_count", 0))
+                            }
+                        parsedPoll = ThreadPoll(
+                            question = pr.optString("question"),
+                            options = opts,
+                            isMultipleChoice = pr.optBoolean("is_multiple_choice", false),
+                            isQuiz = pr.optBoolean("is_quiz", false),
+                            correctOptionIndex = if (pr.isNull("correct_option_index")) null else pr.optInt("correct_option_index"),
+                            selectedOptionIds = selected
+                        )
+                    }
+
+                    out.add(
+                        ThreadRowModel(
+                            id = id,
+                            authorId = authorId,
+                            parentId = row.optString("parent_id").takeIf { it.isNotBlank() && it != "null" },
+                            quoteThreadId = row.optString("quote_thread_id").takeIf { it.isNotBlank() && it != "null" },
+                            content = row.getString("content"),
+                            repliesCount = row.optInt("replies_count", 0),
+                            repostsCount = row.optInt("reposts_count", 0),
+                            likesCount = row.optInt("likes_count", 0),
+                            timeAgo = formatRelativeTime(row.optString("created_at")),
+                            author = author,
+                            isLikedByMe = id in likedIds,
+                            isRepostedByMe = id in repostedIds,
+                            isBookmarkedByMe = id in bookmarkedIds,
+                            poll = parsedPoll,
+                            mediaPaths = mediaByThread[id]?.toList() ?: emptyList(),
+                            gifUrl = gifByThread[id]
+                        )
+                    )
+                }
+                out
+            }.getOrDefault(emptyList())
+        }
+    }
+
     suspend fun fetchLiveFeed(currentUserId: String, accessToken: String?): List<ThreadRowModel> {
         if (!SupabaseConfig.isLiveConnected) return emptyList()
         return withContext(Dispatchers.IO) {

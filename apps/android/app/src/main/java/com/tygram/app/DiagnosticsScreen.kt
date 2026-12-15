@@ -143,8 +143,8 @@ private suspend fun runAllDiagnostics(
     else pass("Google web client ID", SupabaseConfig.GOOGLE_WEB_CLIENT_ID.take(14) + "...")
 
     // 2. Account identity
-    val uid = repo.currentUser.value.id
     val me = repo.currentUser.value
+    val uid = me.id
     if (uid.isBlank()) {
         fail("Signed-in user", "no user id in memory")
         return
@@ -186,7 +186,7 @@ private suspend fun runAllDiagnostics(
     pass("Notifications", "${SupabaseRemoteClient.fetchNotifications(uid, token).size} loaded")
 
     // 6. Feed and own posts
-    val feed = SupabaseRemoteClient.fetchLiveFeed(uid, token)
+    val feed = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token)
     val feedErr = SupabaseRemoteClient.lastFeedError
     if (feedErr != null) fail("Live feed", feedErr)
     else pass("Live feed", "${feed.size} threads loaded")
@@ -194,49 +194,42 @@ private suspend fun runAllDiagnostics(
     val mine = feed.count { it.authorId == uid }
     val serverCount = me.threadsCount
     if (feedErr == null && serverCount > 0 && mine == 0) {
-        fail("Own posts", "profile says $serverCount threads but feed returned 0 of yours. RLS or the feed query is hiding them.")
+        fail("Own posts", "profile says $serverCount threads but feed returned 0 of yours.")
     } else {
         pass("Own posts", "$mine of your posts in feed (profile count $serverCount)")
     }
 
-    // 7. Photos
-    val photoUrl = feed.flatMap { it.mediaPaths }.firstOrNull { it.startsWith("http") }
-    if (photoUrl == null) {
-        warn("Photos in feed", "no photo posts to test")
-    } else {
-        val code = httpStatus(photoUrl)
-        if (code in 200..299) pass("Photos in feed", "public URL returns $code")
-        else fail("Photos in feed", "photo URL returns $code: $photoUrl")
-    }
-
-    // 8. Realtime
+    // 7. Realtime
     delay(3000L)
     if (repo.realtimeLive()) pass("Realtime socket", "connected")
     else fail("Realtime socket", "not connected after 3 seconds. Check the token and the Realtime publication.")
 
-    // 9. Local cache
+    // 8. Local cache
     val snapshot = LocalDiskCacheStore.loadFeedSnapshot(context)
     pass("Local feed cache", "${snapshot.size} cached threads on disk")
 
-    // 10. Write path: insert then delete one diagnostic thread
-    val testId = SupabaseRemoteClient.insertRemoteThread(
+    // 9. Text post: insert, check feed, delete
+    val textId = SupabaseRemoteClient.insertRemoteThread(
         authorId = uid,
-        content = "[diagnostic test, auto-deleted]",
+        content = "[diagnostic text, auto-deleted]",
         parentId = null,
         mediaUrls = emptyList(),
         gifUrl = null,
         poll = null,
         accessToken = token
     )
-    if (testId == null) {
-        fail("Write posts (insert)", "server rejected the insert. Check RLS and the token.")
+    if (textId == null) {
+        fail("Write post", "server rejected the insert. Check RLS and the token.")
     } else {
-        pass("Write posts (insert)", "inserted $testId")
-        SupabaseRemoteClient.deleteRemoteThread(testId, token)
-        pass("Delete posts", "cleanup sent for $testId")
+        pass("Write post", "inserted $textId")
+        val seen = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token).any { it.id == textId }
+        if (seen) pass("New post in feed", "returned by the feed query")
+        else fail("New post in feed", "inserted but the feed does not return it. ${SupabaseRemoteClient.lastFeedError ?: ""}")
+        SupabaseRemoteClient.deleteRemoteThread(textId, token)
+        pass("Delete post", "cleanup sent")
     }
 
-    // 11. Photo upload
+    // 10. Photo: upload, attach to a post, check the feed returns it, delete
     val probe = File(context.cacheDir, "diag_probe.jpg").apply {
         writeBytes(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xD9.toByte()))
     }
@@ -251,11 +244,32 @@ private suspend fun runAllDiagnostics(
         fail("Photo upload", "storage rejected the upload (bucket policy or token)")
     } else {
         val code = httpStatus(publicUrl)
-        if (code in 200..299) pass("Photo upload", "uploaded, public URL returns $code (4-byte test file left in storage)")
+        if (code in 200..299) pass("Photo upload", "public URL returns $code (4-byte test file left in storage)")
         else fail("Photo upload", "uploaded but public URL returns $code")
+
+        val photoId = SupabaseRemoteClient.insertRemoteThread(
+            authorId = uid,
+            content = "[diagnostic photo, auto-deleted]",
+            parentId = null,
+            mediaUrls = listOf(publicUrl),
+            gifUrl = null,
+            poll = null,
+            accessToken = token
+        )
+        if (photoId == null) {
+            fail("Photo post insert", "server rejected the photo post")
+        } else {
+            val row = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token).firstOrNull { it.id == photoId }
+            when {
+                row == null -> fail("Photo post in feed", "not returned by the feed query. ${SupabaseRemoteClient.lastFeedError ?: ""}")
+                publicUrl in row.mediaPaths -> pass("Photo post in feed", "photo attached and returned")
+                else -> fail("Photo post in feed", "returned post has ${row.mediaPaths.size} photos, expected the uploaded one")
+            }
+            SupabaseRemoteClient.deleteRemoteThread(photoId, token)
+        }
     }
 
-    // 12. Not automated
-    warn("Multi-language text", "not tested automatically. Switch the phone language and check the screens.")
+    // 11. Manual checks only
+    warn("Multi-language text", "cannot be proven by code. Switch the phone language and check the screens.")
     warn("UI screens", "data and services tested. Tap Feed, Search, Inbox, Profile and Settings to check visually.")
 }
