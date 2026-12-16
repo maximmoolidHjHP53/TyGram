@@ -198,6 +198,7 @@ fun TyGramMainApp() {
             Box(modifier = Modifier.fillMaxSize().background(Color(0xFF000000))) {
                 when (route) {
                     is AppRoute.ThreadDetail -> {
+                        LaunchedEffect(route.threadId) { repo.loadThreadWithReplies(route.threadId) }
                         val thread = repo.threads.find { it.id == route.threadId }
                         if (thread != null) {
                             FullThreadConversationScreen(
@@ -330,6 +331,7 @@ fun TyGramMainApp() {
         }
 
         // Comment Sheet with GIPHY Selector ONLY for Comments
+        LaunchedEffect(commentSheetTarget?.id) { commentSheetTarget?.id?.let { repo.loadThreadWithReplies(it) } }
         if (commentSheetTarget != null) {
             CommentBottomSheet(
                 targetPost = commentSheetTarget!!,

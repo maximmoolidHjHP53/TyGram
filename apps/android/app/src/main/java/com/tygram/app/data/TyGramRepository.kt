@@ -55,6 +55,20 @@ class TyGramRepository {
         }
     }
 
+    /** Loads one thread plus its direct replies from the server and merges them into memory. Nothing local is removed. */
+    suspend fun loadThreadWithReplies(threadId: String) {
+        if (threadId.isBlank() || threadId.startsWith("temp_")) return
+        val fetched = SupabaseRemoteClient.fetchLiveFeedFlat(currentUser.value.id, supabaseAccessToken.value, "id=eq.$threadId&limit=1")
+        if (fetched.isEmpty()) return
+        withContext(Dispatchers.Main) {
+            fetched.forEach { row ->
+                val idx = threads.indexOfFirst { it.id == row.id }
+                if (idx != -1) threads[idx] = row else threads.add(row)
+            }
+        }
+        appContextForNotifications?.let { persistToCache(it) }
+    }
+
     fun getRepliesForThread(threadId: String): List<ThreadRowModel> {
         return threads.filter {
             it.parentId == threadId && it.authorId !in blockedUserIds
@@ -199,9 +213,11 @@ class TyGramRepository {
             val newlyArrived = if (prevIds.isNotEmpty()) liveNotifs.filter { it.id !in prevIds && !it.isRead } else emptyList()
 
             if (liveThreads.isNotEmpty()) {
-                val pending = threads.filter { it.id.startsWith("temp_") }
+                val liveIds = liveThreads.map { it.id }.toSet()
+                // Keep unsent posts and local replies the server page did not return, so nothing already shown disappears.
+                val keep = threads.filter { it.id.startsWith("temp_") || (it.parentId != null && it.id !in liveIds) }
                 threads.clear()
-                threads.addAll(pending)
+                threads.addAll(keep)
                 threads.addAll(liveThreads)
             }
             notifications.clear()
@@ -316,6 +332,7 @@ class TyGramRepository {
                 withContext(Dispatchers.Main) {
                     val idx = threads.indexOfFirst { it.id == tempId }
                     if (idx != -1) threads[idx] = threads[idx].copy(id = realId)
+                    appContextForNotifications?.let { persistToCache(it) }
                 }
             }
         }
@@ -754,6 +771,17 @@ class TyGramRepository {
         StartupCoordinator.isSocketLive = realtimeEngine.isLiveConnected
 
         when (table) {
+            "follows" -> {
+                val me = currentUser.value.id
+                if (record.optString("following_id") == me || record.optString("follower_id") == me) {
+                    reloadFollowerIds()
+                    val fl = SupabaseRemoteClient.fetchFollowing(me, supabaseAccessToken.value)
+                    withContext(Dispatchers.Main) {
+                        followingUserIds.clear()
+                        followingUserIds.addAll(fl.map { it.id })
+                    }
+                }
+            }
             "threads" -> {
                 if (eventType == "UPDATE") {
                     val tid = record.optString("id")

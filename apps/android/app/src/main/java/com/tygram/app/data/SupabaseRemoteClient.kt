@@ -21,6 +21,93 @@ object SupabaseRemoteClient {
         return "Bearer ${accessToken?.takeIf { it.isNotBlank() } ?: pubKey()}"
     }
 
+    data class HealthRow(val name: String, val status: String, val detail: String)
+
+    private fun httpRaw(method: String, path: String, accessToken: String?, body: String? = null): Triple<Int, String, Long> {
+        val started = System.currentTimeMillis()
+        return try {
+            val conn = (URL("${baseUrl()}$path").openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                setRequestProperty("apikey", pubKey())
+                setRequestProperty("Authorization", authHeader(accessToken))
+                setRequestProperty("Content-Type", "application/json")
+                connectTimeout = 8000
+                readTimeout = 8000
+                if (body != null) {
+                    doOutput = true
+                    outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                }
+            }
+            val code = conn.responseCode
+            val stream = if (code < 400) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            Triple(code, text, System.currentTimeMillis() - started)
+        } catch (e: Exception) {
+            Triple(-1, e.javaClass.simpleName + ": " + (e.message ?: "no message"), System.currentTimeMillis() - started)
+        }
+    }
+
+    private fun errorText(body: String): String = runCatching {
+        val o = JSONObject(body)
+        listOf("message", "msg", "error_description", "error").map { o.optString(it) }
+            .firstOrNull { it.isNotBlank() } ?: body.take(160)
+    }.getOrDefault(body.take(160))
+
+    /** Live check of the auth session, every app table (with server-side schema facts), and the storage buckets. */
+    suspend fun healthReport(accessToken: String?): List<HealthRow> = withContext(Dispatchers.IO) {
+        val rows = mutableListOf<HealthRow>()
+
+        val (authCode, authBody, authMs) = httpRaw("GET", "/auth/v1/user", accessToken)
+        rows += if (authCode in 200..299) HealthRow("Auth session", "PASS", "valid, $authMs ms")
+        else HealthRow("Auth session", "FAIL", "HTTP $authCode: ${errorText(authBody)}")
+
+        // Server-side facts per table: exists, RLS, policy count, realtime membership.
+        val schemaByTable = HashMap<String, JSONObject>()
+        val (schemaCode, schemaBody, _) = httpRaw("POST", "/rest/v1/rpc/tygram_health", accessToken, "{}")
+        val schemaError: String? = if (schemaCode in 200..299) {
+            runCatching {
+                val arr = JSONArray(schemaBody)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    schemaByTable[o.getString("table")] = o
+                }
+            }.exceptionOrNull()?.message
+        } else "HTTP $schemaCode: ${errorText(schemaBody)}"
+
+        for (t in SupabaseConfig.Tables.ALL) {
+            val (code, body, ms) = httpRaw("GET", "/rest/v1/$t?select=*&limit=1", accessToken)
+            val reach = when {
+                code in 200..299 -> "reachable, $ms ms"
+                code == -1 -> "network: $body"
+                else -> "HTTP $code: ${errorText(body)}"
+            }
+            val s = schemaByTable[t]
+            val schemaPart = when {
+                schemaError != null -> "schema check unavailable ($schemaError). Run migration 20261216000010."
+                s == null -> "schema check returned no row for this table"
+                s.isNull("problem") -> "schema ok (RLS on, ${s.optInt("policies")} policies, realtime " +
+                    (if (s.optBoolean("realtime")) "on" else "off") + ")"
+                else -> s.optString("problem")
+            }
+            val status = when {
+                code !in 200..299 -> "FAIL"
+                s != null && !s.isNull("severity") -> s.optString("severity").uppercase()
+                s == null || schemaError != null -> "WARN"
+                else -> "PASS"
+            }
+            rows += HealthRow("Table $t", status, "$reach. $schemaPart")
+        }
+
+        for (b in listOf(SupabaseConfig.Buckets.AVATARS, SupabaseConfig.Buckets.THREAD_MEDIA)) {
+            val (code, body, _) = httpRaw("GET", "/storage/v1/bucket/$b", accessToken)
+            rows += if (code in 200..299) {
+                val pub = runCatching { JSONObject(body).optBoolean("public") }.getOrDefault(false)
+                HealthRow("Bucket $b", if (pub) "PASS" else "WARN", "exists, public=$pub")
+            } else HealthRow("Bucket $b", "FAIL", "HTTP $code: ${errorText(body)}")
+        }
+        rows
+    }
+
     suspend fun refreshSession(refreshToken: String): Pair<String, String>? {
         if (!SupabaseConfig.isLiveConnected || refreshToken.isBlank()) return null
         return withContext(Dispatchers.IO) {
@@ -394,14 +481,30 @@ object SupabaseRemoteClient {
         return JSONArray(body)
     }
 
+    /** One GET per chunk of ids, so long in.(...) lists never overflow the URL limit. */
+    private fun getJsonArrayChunked(table: String, column: String, ids: List<String>, query: String, accessToken: String?): JSONArray {
+        val out = JSONArray()
+        ids.distinct().chunked(60).forEach { chunk ->
+            val arr = getJsonArray("$table?$query&$column=in.(${chunk.joinToString(",")})", accessToken) ?: return@forEach
+            for (i in 0 until arr.length()) out.put(arr.getJSONObject(i))
+        }
+        return out
+    }
+
     /** Feed without nested embedding: separate plain queries joined in the app. */
-    suspend fun fetchLiveFeedFlat(currentUserId: String, accessToken: String?): List<ThreadRowModel> {
+    suspend fun fetchLiveFeedFlat(currentUserId: String, accessToken: String?, rootQuery: String = "parent_id=is.null&order=created_at.desc&limit=50"): List<ThreadRowModel> {
         if (!SupabaseConfig.isLiveConnected) return emptyList()
         return withContext(Dispatchers.IO) {
             lastFeedError = null
             runCatching {
-                val threadsArr = getJsonArray("threads?select=*&order=created_at.desc&limit=50", accessToken)
+                val rootsArr = getJsonArray("threads?select=*&$rootQuery", accessToken)
                     ?: return@runCatching emptyList<ThreadRowModel>()
+                val rootIds = (0 until rootsArr.length()).map { rootsArr.getJSONObject(it).getString("id") }
+                // Replies are fetched by parent, so they never compete with posts for the same 50 slots.
+                val repliesArr = if (rootIds.isEmpty()) JSONArray() else getJsonArrayChunked("threads", "parent_id", rootIds, "select=*&order=created_at.asc&limit=2000", accessToken)
+                val threadsArr = JSONArray()
+                for (i in 0 until rootsArr.length()) threadsArr.put(rootsArr.getJSONObject(i))
+                for (i in 0 until repliesArr.length()) threadsArr.put(repliesArr.getJSONObject(i))
                 if (threadsArr.length() == 0) return@runCatching emptyList<ThreadRowModel>()
 
                 val threadIds = (0 until threadsArr.length()).map { threadsArr.getJSONObject(it).getString("id") }
@@ -410,10 +513,8 @@ object SupabaseRemoteClient {
                 val idList = threadIds.joinToString(",")
                 val authorList = authorIds.joinToString(",")
 
-                val profilesArr = getJsonArray("profiles?select=*&id=in.($authorList)", accessToken)
-                    ?: return@runCatching emptyList<ThreadRowModel>()
-                val mediaArr = getJsonArray("thread_media?select=*&thread_id=in.($idList)&order=position.asc", accessToken)
-                    ?: return@runCatching emptyList<ThreadRowModel>()
+                val profilesArr = getJsonArrayChunked("profiles", "id", authorIds, "select=*", accessToken)
+                val mediaArr = getJsonArrayChunked("thread_media", "thread_id", threadIds, "select=*&order=position.asc", accessToken)
                 val pollsArr = getJsonArray("thread_polls?select=*&thread_id=in.($idList)", accessToken)
                     ?: return@runCatching emptyList<ThreadRowModel>()
                 val optsArr = getJsonArray("poll_options?select=*&thread_id=in.($idList)&order=option_index.asc", accessToken)

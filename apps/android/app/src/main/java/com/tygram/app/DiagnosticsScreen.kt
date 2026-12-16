@@ -208,6 +208,15 @@ private suspend fun runAllDiagnostics(
     val snapshot = LocalDiskCacheStore.loadFeedSnapshot(context)
     pass("Local feed cache", "${snapshot.size} cached threads on disk")
 
+    // 8b. Every Supabase table, storage bucket and the auth session, one line each
+    SupabaseRemoteClient.healthReport(token).forEach { row ->
+        when (row.status) {
+            "PASS" -> pass(row.name, row.detail)
+            "WARN" -> warn(row.name, row.detail)
+            else -> fail(row.name, row.detail)
+        }
+    }
+
     // 9. Text post: insert, check feed, delete
     val textId = SupabaseRemoteClient.insertRemoteThread(
         authorId = uid,

@@ -25,6 +25,12 @@ object SupabaseConfig {
         const val BLOCKS = "blocks"
         const val MUTES = "mutes"
         const val NOTIFICATIONS = "notifications"
+
+        /** Every table the app reads or writes. The health check probes each one. */
+        val ALL: List<String> = listOf(
+            PROFILES, USER_SETTINGS, THREADS, THREAD_POLLS, POLL_OPTIONS, POLL_VOTES,
+            THREAD_MEDIA, THREAD_LIKES, THREAD_REPOSTS, THREAD_BOOKMARKS, FOLLOWS, BLOCKS, MUTES, NOTIFICATIONS
+        )
     }
 
     object Buckets {

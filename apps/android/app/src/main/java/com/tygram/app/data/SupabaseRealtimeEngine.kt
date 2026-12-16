@@ -132,6 +132,7 @@ class SupabaseRealtimeEngine(
             "thread_polls",
             "poll_options",
             "notifications",
+            "follows",
             "profiles"
         )
 
