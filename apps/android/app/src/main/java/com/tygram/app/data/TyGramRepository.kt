@@ -199,6 +199,20 @@ class TyGramRepository {
         StartupCoordinator.isRevalidating = true
 
         val liveThreads = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token)
+
+        // Keep the signed-in profile's counters in step with the server, so a recount shows on this phone.
+        val cached = currentUser.value
+        if (uid.isNotBlank()) {
+            SupabaseRemoteClient.fetchOrCreateProfile(
+                userId = uid,
+                defaultUsername = cached.username,
+                defaultDisplayName = cached.displayName,
+                defaultAvatar = cached.avatarUrl,
+                accessToken = token
+            )?.let { fresh ->
+                withContext(Dispatchers.Main) { currentUser.value = fresh }
+            }
+        }
         SupabaseRemoteClient.lastFeedError?.let { err ->
             appContextForNotifications?.let { ctx ->
                 withContext(Dispatchers.Main) {

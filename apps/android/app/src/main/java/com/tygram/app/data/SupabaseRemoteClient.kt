@@ -13,6 +13,7 @@ import java.net.URLEncoder
 
 object SupabaseRemoteClient {
     @Volatile var lastFeedError: String? = null
+    @Volatile var lastInsertError: String? = null
 
     private fun baseUrl(): String = SupabaseConfig.SUPABASE_URL.trimEnd('/')
     private fun pubKey(): String = SupabaseConfig.SUPABASE_PUBLISHABLE_KEY
@@ -363,6 +364,7 @@ object SupabaseRemoteClient {
         if (!SupabaseConfig.isLiveConnected || accessToken.isNullOrBlank()) return null
         return withContext(Dispatchers.IO) {
             runCatching {
+                lastInsertError = null
                 val url = URL("${baseUrl()}/rest/v1/${SupabaseConfig.Tables.THREADS}")
                 val conn = (url.openConnection() as HttpURLConnection).apply {
                     requestMethod = "POST"
@@ -397,8 +399,12 @@ object SupabaseRemoteClient {
                         insertThreadPoll(insertedId, poll, accessToken)
                     }
                     insertedId
-                } else null
-            }.getOrNull()
+                } else {
+                    val errBody = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                    lastInsertError = "HTTP ${conn.responseCode}: ${errorText(errBody)}"
+                    null
+                }
+            }.onFailure { lastInsertError = "${it.javaClass.simpleName}: ${it.message}" }.getOrNull()
         }
     }
 

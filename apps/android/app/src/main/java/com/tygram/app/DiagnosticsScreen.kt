@@ -192,7 +192,8 @@ private suspend fun runAllDiagnostics(
     else pass("Live feed", "${feed.size} threads loaded")
 
     val mine = feed.count { it.authorId == uid }
-    val serverCount = me.threadsCount
+    // Read the count from the server. The phone's cached profile can be stale after a recount.
+    val serverCount = found.firstOrNull { it.id == uid }?.threadsCount ?: me.threadsCount
     // The feed holds the newest 50 posts, so "mine" is a lower bound on your real post count.
     // mine above the profile count, or posts shown with a zero count, both mean the profile counter is wrong.
     if (feedErr == null && (mine > serverCount || (serverCount == 0 && mine > 0))) {
@@ -233,7 +234,7 @@ private suspend fun runAllDiagnostics(
         accessToken = token
     )
     if (textId == null) {
-        fail("Write post", "server rejected the insert. Check RLS and the token.")
+        fail("Write post", "server rejected the insert. ${SupabaseRemoteClient.lastInsertError ?: "no error recorded"}")
     } else {
         pass("Write post", "inserted $textId")
         val seen = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token).any { it.id == textId }
@@ -271,7 +272,7 @@ private suspend fun runAllDiagnostics(
             accessToken = token
         )
         if (photoId == null) {
-            fail("Photo post insert", "server rejected the photo post")
+            fail("Photo post insert", "server rejected the photo post. ${SupabaseRemoteClient.lastInsertError ?: "no error recorded"}")
         } else {
             val row = SupabaseRemoteClient.fetchLiveFeedFlat(uid, token).firstOrNull { it.id == photoId }
             when {
