@@ -98,11 +98,12 @@ object SupabaseRemoteClient {
             rows += HealthRow("Table $t", status, "$reach. $schemaPart")
         }
 
+        // Listing one object works for any user who can read the bucket. The bucket metadata endpoint
+        // does not: storage.buckets has no read policy, so it wrongly reports "Bucket not found".
         for (b in listOf(SupabaseConfig.Buckets.AVATARS, SupabaseConfig.Buckets.THREAD_MEDIA)) {
-            val (code, body, _) = httpRaw("GET", "/storage/v1/bucket/$b", accessToken)
+            val (code, body, ms) = httpRaw("POST", "/storage/v1/object/list/$b", accessToken, """{"prefix":"","limit":1,"offset":0}""")
             rows += if (code in 200..299) {
-                val pub = runCatching { JSONObject(body).optBoolean("public") }.getOrDefault(false)
-                HealthRow("Bucket $b", if (pub) "PASS" else "WARN", "exists, public=$pub")
+                HealthRow("Bucket $b", "PASS", "listable, $ms ms")
             } else HealthRow("Bucket $b", "FAIL", "HTTP $code: ${errorText(body)}")
         }
         rows

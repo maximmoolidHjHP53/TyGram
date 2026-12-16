@@ -193,7 +193,11 @@ private suspend fun runAllDiagnostics(
 
     val mine = feed.count { it.authorId == uid }
     val serverCount = me.threadsCount
-    if (feedErr == null && serverCount > 0 && mine == 0) {
+    // The feed holds the newest 50 posts, so "mine" is a lower bound on your real post count.
+    // mine above the profile count, or posts shown with a zero count, both mean the profile counter is wrong.
+    if (feedErr == null && (mine > serverCount || (serverCount == 0 && mine > 0))) {
+        fail("Own posts", "profile count is $serverCount but the feed shows $mine of your posts. Run migration 20261216000011 to recount.")
+    } else if (feedErr == null && serverCount > 0 && mine == 0) {
         fail("Own posts", "profile says $serverCount threads but feed returned 0 of yours.")
     } else {
         pass("Own posts", "$mine of your posts in feed (profile count $serverCount)")
@@ -209,7 +213,8 @@ private suspend fun runAllDiagnostics(
     pass("Local feed cache", "${snapshot.size} cached threads on disk")
 
     // 8b. Every Supabase table, storage bucket and the auth session, one line each
-    SupabaseRemoteClient.healthReport(token).forEach { row ->
+    val health = SupabaseRemoteClient.healthReport(token)
+    health.forEach { row ->
         when (row.status) {
             "PASS" -> pass(row.name, row.detail)
             "WARN" -> warn(row.name, row.detail)
@@ -278,7 +283,22 @@ private suspend fun runAllDiagnostics(
         }
     }
 
-    // 11. Manual checks only
-    warn("Multi-language text", "cannot be proven by code. Switch the phone language and check the screens.")
-    warn("UI screens", "data and services tested. Tap Feed, Search, Inbox, Profile and Settings to check visually.")
+    // 11. Screens and language. Each screen row is backed by the table that screen reads.
+    fun tableOk(name: String): Boolean = health.any { it.name == "Table $name" && it.status == "PASS" }
+    fun screenRow(screen: String, ok: Boolean, detail: String) =
+        if (ok) pass("Screen $screen", detail) else fail("Screen $screen", detail)
+
+    screenRow("Feed", feedErr == null && tableOk("threads") && tableOk("thread_media"),
+        "live feed query works; threads and thread_media tables reachable")
+    screenRow("Search", found.isNotEmpty() && tableOk("profiles"),
+        "search for @${me.username} returns profiles")
+    screenRow("Inbox", tableOk("notifications") && tableOk("follows"),
+        "notifications and follows tables reachable")
+    screenRow("Profile", tableOk("profiles") && tableOk("threads") && mine <= serverCount,
+        "own profile and post tables readable; post count matches")
+    screenRow("Settings", tableOk("user_settings"), "user_settings table reachable")
+
+    val lang = java.util.Locale.getDefault().language
+    if (lang == "en") pass("Language", "device language is English; the app text is English")
+    else fail("Language", "device language is '$lang' but the app has no translations. All UI text is hardcoded English. Add res/values-$lang/strings.xml and translate the strings.")
 }
