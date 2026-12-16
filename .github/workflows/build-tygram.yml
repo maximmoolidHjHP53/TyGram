@@ -123,5 +123,21 @@ jobs:
         with:
           tag_name: v1.0.0-latest
           name: TyGram v1.0.0 (Latest Build)
-          files: apps/android/app/build/outputs/apk/release/app-release.apk
           prerelease: true
+
+      - name: Upload APK to the release (retry on GitHub server errors)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          APK=apps/android/app/build/outputs/apk/release/app-release.apk
+          for attempt in 1 2 3 4 5; do
+            if gh release upload v1.0.0-latest "$APK" --clobber; then
+              echo "Uploaded on attempt $attempt"
+              exit 0
+            fi
+            wait=$((attempt * 15))
+            echo "Attempt $attempt failed (GitHub server error or network). Retrying in ${wait}s"
+            sleep $wait
+          done
+          echo "Upload failed after 5 attempts"
+          exit 1
